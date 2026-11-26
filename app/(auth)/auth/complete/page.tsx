@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { SocialComplete } from "./complete-client";
 
 export const metadata: Metadata = {
@@ -19,14 +18,5 @@ export default async function SocialCompletePage({
   const { next } = await searchParams;
   const destination = next?.startsWith("/dashboard") ? next : "/dashboard";
 
-  return (
-    <div className="mx-auto w-full max-w-sm">
-      <SocialComplete next={destination} />
-      <p className="mt-6 text-center text-[12px] text-muted-foreground">
-        <Link href="/login" className="underline underline-offset-4 hover:text-foreground">
-          Back to sign in
-        </Link>
-      </p>
-    </div>
-  );
+  return <SocialComplete next={destination} />;
 }

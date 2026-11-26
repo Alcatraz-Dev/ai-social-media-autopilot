@@ -18,5 +18,11 @@ export default async function LoginPage({
   const { next } = await searchParams;
   const destination = next?.startsWith("/dashboard") ? next : "/dashboard";
 
-  return <LoginForm next={destination} authUrl={serverEnv.auth.url ?? null} />;
+  return (
+    <LoginForm
+      next={destination}
+      authUrl={serverEnv.auth.url ?? null}
+      appUrl={serverEnv.appUrl}
+    />
+  );
 }

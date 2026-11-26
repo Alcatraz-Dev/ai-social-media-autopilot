@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 type State = { phase: "working" } | { phase: "error"; message: string };
 
 export function SocialComplete({ next }: { next: string }) {
+  const router = useRouter();
   const [state, setState] = useState<State>({ phase: "working" });
   const started = useRef(false);
 
@@ -12,42 +14,47 @@ export function SocialComplete({ next }: { next: string }) {
     if (started.current) return;
     started.current = true;
 
-    const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
-    const token = params.get("token");
-    const providerError = params.get("error") ?? params.get("error_description");
+    void (async () => {
+      // Let the effect finish before state changes so no render cascades.
+      await Promise.resolve();
 
-    // Keep the token out of history and out of any later navigation.
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+      const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const token = params.get("token");
+      const providerError = params.get("error") ?? params.get("error_description");
 
-    if (!token) {
-      setState({
-        phase: "error",
-        message: providerError
-          ? `The provider did not complete sign-in: ${providerError}`
-          : "This sign-in link is missing its token. Start again from the sign-in page.",
-      });
-      return;
-    }
+      // Keep the token out of history and out of any later navigation.
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
 
-    fetch("/api/auth/social", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token }),
-    })
-      .then(async (response) => {
+      if (!token) {
+        setState({
+          phase: "error",
+          message: providerError
+            ? `The provider did not complete sign-in: ${providerError}`
+            : "This sign-in link is missing its token. Start again from the sign-in page.",
+        });
+        return;
+      }
+
+      try {
+        const response = await fetch("/api/auth/social", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ token }),
+        });
         if (!response.ok) {
           const body = (await response.json().catch(() => null)) as { error?: string } | null;
           throw new Error(body?.error ?? "This sign-in link is invalid or has expired.");
         }
-        window.location.replace(next);
-      })
-      .catch((error: unknown) => {
+        router.replace(next);
+        router.refresh();
+      } catch (error) {
         setState({
           phase: "error",
           message: error instanceof Error ? error.message : "Could not finish sign-in.",
         });
-      });
-  }, [next]);
+      }
+    })();
+  }, [next, router]);
 
   return (
     <div>

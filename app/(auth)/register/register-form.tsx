@@ -11,7 +11,7 @@ import { signUpAction, type SignUpState } from "../actions";
 
 const initial: SignUpState = {};
 
-export function RegisterForm({ authUrl }: { authUrl: string | null }) {
+export function RegisterForm({ authUrl, appUrl }: { authUrl: string | null; appUrl: string }) {
   const [state, action, pending] = useActionState(signUpAction, initial);
 
   if (state.verificationRequired) {
@@ -43,7 +43,7 @@ export function RegisterForm({ authUrl }: { authUrl: string | null }) {
       </p>
 
       <div className="mb-5">
-        <SocialButtons authUrl={authUrl} next="/dashboard" disabled={pending} />
+        <SocialButtons authUrl={authUrl} appUrl={appUrl} next="/dashboard" />
       </div>
 
       <form action={action} className="space-y-4" noValidate>

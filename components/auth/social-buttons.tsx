@@ -1,9 +1,6 @@
-"use client";
-
-import { useState } from "react";
 import Image from "next/image";
-import { Loader2 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 type Provider = "google" | "github";
 
@@ -15,52 +12,41 @@ const PROVIDERS: Array<{ id: Provider; label: string; logo: string }> = [
 /**
  * CloudHike hands the session token back in the URL fragment, so the browser is
  * sent to our own /auth/complete page rather than straight into the dashboard.
+ * Plain links keep the OAuth start a full-page navigation.
  */
 export function SocialButtons({
   authUrl,
+  appUrl,
   next,
-  disabled,
 }: {
   authUrl: string | null;
+  appUrl: string;
   next: string;
-  disabled?: boolean;
 }) {
-  const [pending, setPending] = useState<Provider | null>(null);
-
   if (!authUrl) return null;
 
-  function start(provider: Provider) {
-    setPending(provider);
-    const target = `${window.location.origin}/auth/complete?next=${encodeURIComponent(next)}`;
-    window.location.href = `${authUrl}/social/${provider}?to=${encodeURIComponent(target)}`;
-  }
+  const completeUrl = `${appUrl}/auth/complete?next=${encodeURIComponent(next)}`;
 
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
         {PROVIDERS.map((provider) => (
-          <Button
+          <a
             key={provider.id}
-            type="button"
-            variant="outline"
-            className="h-9 gap-2"
-            disabled={disabled || pending !== null}
-            onClick={() => start(provider.id)}
+            href={`${authUrl}/social/${provider.id}?to=${encodeURIComponent(completeUrl)}`}
+            rel="nofollow"
+            className={cn(buttonVariants({ variant: "outline" }), "h-9 gap-2")}
           >
-            {pending === provider.id ? (
-              <Loader2 className="size-4 animate-spin" aria-hidden />
-            ) : (
-              <Image
-                src={provider.logo}
-                alt=""
-                width={16}
-                height={16}
-                unoptimized
-                className="size-4"
-              />
-            )}
+            <Image
+              src={provider.logo}
+              alt=""
+              width={16}
+              height={16}
+              unoptimized
+              className="size-4"
+            />
             <span>{provider.label}</span>
-          </Button>
+          </a>
         ))}
       </div>
 

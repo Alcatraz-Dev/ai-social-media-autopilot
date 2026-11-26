@@ -11,7 +11,15 @@ import { signInAction, type SignInState } from "../actions";
 
 const initial: SignInState = {};
 
-export function LoginForm({ next, authUrl }: { next: string; authUrl: string | null }) {
+export function LoginForm({
+  next,
+  authUrl,
+  appUrl,
+}: {
+  next: string;
+  authUrl: string | null;
+  appUrl: string;
+}) {
   const [state, action, pending] = useActionState(signInAction, initial);
 
   return (
@@ -23,7 +31,7 @@ export function LoginForm({ next, authUrl }: { next: string; authUrl: string | n
       </p>
 
       <div className="mb-5">
-        <SocialButtons authUrl={authUrl} next={next} disabled={pending} />
+        <SocialButtons authUrl={authUrl} appUrl={appUrl} next={next} />
       </div>
 
       <form action={action} className="space-y-4" noValidate>
