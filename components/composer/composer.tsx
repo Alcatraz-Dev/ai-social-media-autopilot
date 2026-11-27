@@ -7,11 +7,14 @@ import {
   CalendarClock,
   Check,
   CircleAlert,
+  Copy,
+  Hash,
   ImagePlus,
   Loader2,
   Send,
   Sparkles,
   Trash2,
+  Wand2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -27,6 +30,7 @@ import type { SerializedMedia } from "@/lib/media-library";
 import { getPlatform, isPlatform, validateCaption, type Platform } from "@/lib/platforms";
 import { deletePost, savePost, type SavePostResult } from "@/app/dashboard/actions/posts";
 import { disconnectAccount } from "@/app/dashboard/actions/connections";
+import { runComposerAi } from "@/app/dashboard/actions/ai-content";
 import { ConfirmForm } from "@/components/confirm-form";
 
 export interface ComposerConnection {
@@ -54,16 +58,48 @@ function toLocalInput(iso: string | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function ComposerSection({
+  step,
+  title,
+  description,
+  action,
+  children,
+}: {
+  step: string;
+  title: string;
+  description: string;
+  action?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="surface p-4">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-full border border-border text-[10.5px] font-medium numeral text-muted-foreground">
+            {step}
+          </span>
+          <div className="min-w-0">
+            <p className="label-caps">{title}</p>
+            <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{description}</p>
+          </div>
+        </div>
+        {action}
+      </div>
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+
 export function Composer({
   connections,
   media,
   initial,
-  jobsConfigured,
+  schedulerConfigured,
 }: {
   connections: ComposerConnection[];
   media: SerializedMedia[];
   initial?: ComposerInitial;
-  jobsConfigured: boolean;
+  schedulerConfigured: boolean;
 }) {
   const router = useRouter();
   const [title, setTitle] = useState(initial?.title ?? "");
@@ -80,7 +116,8 @@ export function Composer({
       .map((target) => target.connectionId)
       .filter((id): id is string => Boolean(id));
     if (fromInitial && fromInitial.length > 0) return fromInitial;
-    return connections.slice(0, 1).map((connection) => connection.id);
+    const preferred = connections.find((connection) => connection.status === "active") ?? connections[0];
+    return preferred ? [preferred.id] : [];
   });
   const [mediaIds, setMediaIds] = useState<string[]>(initial?.mediaIds ?? []);
   const [scheduledAt, setScheduledAt] = useState(toLocalInput(initial?.scheduledAt ?? null));
@@ -88,6 +125,17 @@ export function Composer({
   const [tab, setTab] = useState<string>("shared");
   const [busy, setBusy] = useState<"draft" | "schedule" | "now" | null>(null);
   const [result, setResult] = useState<SavePostResult | null>(null);
+  const [copiedCaption, setCopiedCaption] = useState(false);
+  const [aiPanel, setAiPanel] = useState<"generate" | "enhance" | null>(null);
+  const [aiBusy, setAiBusy] = useState<"caption" | "enhance" | "hashtags" | "title" | null>(null);
+  const [aiBrief, setAiBrief] = useState("");
+  const [aiTone, setAiTone] = useState("");
+  const [aiIncludeTags, setAiIncludeTags] = useState(true);
+  const [aiOptions, setAiOptions] = useState<string[]>([]);
+  const [aiTask, setAiTask] = useState<"caption" | "enhance" | "hashtags" | null>(null);
+  const [aiModel, setAiModel] = useState<string | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [titleOptions, setTitleOptions] = useState<string[]>([]);
 
   const selectedConnections = useMemo(
     () => connections.filter((connection) => selectedIds.includes(connection.id)),
@@ -136,6 +184,55 @@ export function Composer({
       return;
     }
     setCaptions((current) => ({ ...current, [tab]: value }));
+  };
+
+  const runAi = async (task: "caption" | "enhance" | "hashtags" | "title") => {
+    const platform = activePlatform;
+    if (!platform) {
+      toast.error("Select an account first so the AI knows the platform.");
+      return;
+    }
+    setAiBusy(task);
+    setAiError(null);
+    if (task !== "title") {
+      setAiOptions([]);
+      setAiTask(task);
+      setTitleOptions([]);
+    }
+    try {
+      const response = await runComposerAi({
+        task,
+        platform,
+        caption: activeCaption,
+        brief: aiBrief || title,
+        tone: aiTone || undefined,
+        includeTags: aiIncludeTags,
+        count: 3,
+      });
+      if (!response.ok) {
+        setAiError(response.error);
+        toast.error(response.error);
+        return;
+      }
+      setAiModel(response.model);
+      if (task === "title") {
+        setTitleOptions(response.variants);
+      } else {
+        setAiOptions(response.variants);
+      }
+    } finally {
+      setAiBusy(null);
+    }
+  };
+
+  const applyAiOption = (text: string, task: "caption" | "enhance" | "hashtags") => {
+    if (task === "hashtags") {
+      setActiveCaption(`${activeCaption.trimEnd()}${activeCaption.trim() ? "\n\n" : ""}${text}`);
+    } else {
+      setActiveCaption(text);
+    }
+    setAiPanel(null);
+    setAiOptions([]);
   };
 
   const submit = async (mode: "draft" | "schedule" | "now") => {
@@ -201,8 +298,10 @@ export function Composer({
     return { platform, ...validateCaption(platform, caption) };
   });
 
+  const blockingErrors = platformValidation.flatMap((entry) => entry.errors);
+
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+    <div className="grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
       <div className="space-y-4">
         {connections.length === 0 && (
           <div className="rounded-xl border border-[var(--warn-ink)]/25 bg-[var(--warn-soft)] p-4 text-[12.5px] text-[var(--warn-ink)]">
@@ -217,92 +316,18 @@ export function Composer({
           </div>
         )}
 
-        <section className="surface p-4">
-          <div className="flex items-center justify-between">
-            <p className="label-caps">Media</p>
-            <button
-              type="button"
-              onClick={() => setShowMediaPicker((value) => !value)}
-              className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground"
-            >
-              <ImagePlus className="size-3.5" aria-hidden />
-              {showMediaPicker ? "Hide uploader" : "Upload"}
-            </button>
-          </div>
-
-          {showMediaPicker && <MediaUploader className="mt-3" compact />}
-
-          {media.length === 0 ? (
-            <p className="mt-3 rounded-lg border border-dashed border-border px-3 py-4 text-center text-[11.5px] text-muted-foreground">
-              No media yet. Upload an image or video, or continue with a text-only post where the
-              platform allows it.
-            </p>
-          ) : (
-            <div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-6">
-              {media.slice(0, 18).map((asset) => {
-                const selected = mediaIds.includes(asset.id);
-                const position = mediaIds.indexOf(asset.id);
-                return (
-                  <button
-                    key={asset.id}
-                    type="button"
-                    onClick={() => toggleMedia(asset.id)}
-                    className={cn(
-                      "group relative aspect-square overflow-hidden rounded-md ring-1 transition-all",
-                      selected ? "ring-2 ring-[var(--accent-ink)]" : "ring-foreground/10 hover:ring-foreground/25",
-                    )}
-                    aria-pressed={selected}
-                    aria-label={`${selected ? "Remove" : "Select"} ${asset.filename}`}
-                  >
-                    {asset.kind === "video" ? (
-                      <video src={asset.url} className="size-full object-cover" muted aria-hidden />
-                    ) : (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={asset.url} alt="" className="size-full object-cover" />
-                    )}
-                    {selected && (
-                      <span className="absolute right-1 top-1 flex size-4 items-center justify-center rounded-full bg-[var(--accent-ink)] text-[9px] font-bold text-white">
-                        {position + 1}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {mediaIds.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {selectedMedia.map((asset) => (
-                <span
-                  key={asset.id}
-                  className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
-                >
-                  {asset.filename.slice(0, 22)}
-                  <button type="button" onClick={() => toggleMedia(asset.id)} aria-label="Remove media">
-                    <X className="size-2.5" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-        </section>
-
-        <section className="surface p-4">
-          <Label htmlFor="post-title" className="label-caps">
-            Internal title
-          </Label>
-          <Input
-            id="post-title"
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            placeholder="Campaign or working title (never published)"
-            className="mt-1.5 h-8"
-          />
-
-          <p className="label-caps mt-4">Publish to</p>
+        <ComposerSection
+          step="1"
+          title="Channels"
+          description="Pick the accounts this post goes to. Each one is validated separately."
+          action={
+            <span className="shrink-0 text-[10.5px] text-muted-foreground">
+              {selectedIds.length} selected
+            </span>
+          }
+        >
           {connections.length === 0 ? (
-            <p className="mt-1.5 text-[11.5px] text-muted-foreground">
+            <p className="text-[11.5px] text-muted-foreground">
               No accounts available.{" "}
               <Link href="/dashboard/accounts/connect" className="underline underline-offset-2">
                 Connect one
@@ -310,7 +335,7 @@ export function Composer({
               .
             </p>
           ) : (
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5">
               {connections.map((connection) => {
                 const spec = getPlatform(connection.platform);
                 const selected = selectedIds.includes(connection.id);
@@ -336,6 +361,95 @@ export function Composer({
                   </button>
                 );
               })}
+            </div>
+          )}
+        </ComposerSection>
+
+        <ComposerSection
+          step="2"
+          title="Content"
+          description="Write the master caption once, then override only where a network needs it."
+          action={
+            <div className="flex shrink-0 items-center gap-2">
+              {Object.keys(captions).length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCaptions({})}
+                  className="text-[10.5px] text-muted-foreground hover:text-foreground"
+                >
+                  Clear overrides
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(activeCaption);
+                  setCopiedCaption(true);
+                  setTimeout(() => setCopiedCaption(false), 1600);
+                }}
+                disabled={!activeCaption.trim()}
+                className="inline-flex items-center gap-1 text-[10.5px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+              >
+                {copiedCaption ? <Check className="size-3" aria-hidden /> : <Copy className="size-3" aria-hidden />}
+                {copiedCaption ? "Copied" : "Copy"}
+              </button>
+            </div>
+          }
+        >
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="post-title" className="label-caps">
+              Internal title
+            </Label>
+            <button
+              type="button"
+              onClick={() => runAi("title")}
+              disabled={aiBusy !== null || (!activeCaption.trim() && !title.trim())}
+              className="inline-flex items-center gap-1 text-[11px] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+            >
+              {aiBusy === "title" ? (
+                <Loader2 className="size-3 animate-spin" aria-hidden />
+              ) : (
+                <Sparkles className="size-3" aria-hidden />
+              )}
+              Suggest with AI
+            </button>
+          </div>
+          <Input
+            id="post-title"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="Campaign or working title (never published)"
+            className="mt-1.5 h-8"
+          />
+          {titleOptions.length > 0 && (
+            <div className="mt-2 rounded-lg border border-border p-2">
+              <div className="mb-1.5 flex items-center justify-between">
+                <p className="text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground">
+                  Suggested titles
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTitleOptions([])}
+                  className="text-[10.5px] text-muted-foreground hover:text-foreground"
+                >
+                  Dismiss
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {titleOptions.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => {
+                      setTitle(option);
+                      setTitleOptions([]);
+                    }}
+                    className="rounded-md border border-border px-2 py-1 text-left text-[11.5px] transition-colors hover:bg-muted"
+                  >
+                    {option}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -418,39 +532,233 @@ export function Composer({
             </button>
           )}
 
-          {platformValidation.some((entry) => entry.errors.length > 0 || entry.warnings.length > 0) && (
-            <ul className="mt-3 space-y-1.5 border-t border-border pt-3">
-              {platformValidation.flatMap((entry) =>
-                [...entry.errors, ...entry.warnings].map((message, index) => (
-                  <li
-                    key={`${entry.platform}-${index}`}
-                    className={cn(
-                      "flex gap-1.5 text-[11.5px] leading-relaxed",
-                      entry.errors.length > index
-                        ? "text-[var(--danger-ink)]"
-                        : "text-muted-foreground",
-                    )}
-                  >
-                    <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
-                    {getPlatform(entry.platform)?.label}: {message}
-                  </li>
-                )),
-              )}
-            </ul>
-          )}
-        </section>
-
-        <section className="surface p-4">
-          <div className="flex items-center gap-2">
-            <CalendarClock className="size-3.5 text-muted-foreground" aria-hidden />
-            <p className="label-caps">Schedule</p>
-            {!jobsConfigured && (
-              <span className="ml-auto rounded bg-[var(--warn-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--warn-ink)]">
-                Jobs not configured
-              </span>
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
+            <span className="label-caps mr-1">AI</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setAiPanel(aiPanel === "generate" ? null : "generate");
+                setAiError(null);
+              }}
+              disabled={aiBusy !== null}
+            >
+              <Wand2 className="size-3" aria-hidden /> Generate
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setAiPanel("enhance");
+                setAiError(null);
+              }}
+              disabled={!activeCaption.trim() || aiBusy !== null}
+            >
+              <Sparkles className="size-3" aria-hidden /> Enhance
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => runAi("hashtags")}
+              disabled={!activeCaption.trim() || aiBusy !== null}
+            >
+              <Hash className="size-3" aria-hidden /> Hashtags
+            </Button>
+            {aiBusy && aiBusy !== "title" && (
+              <Loader2 className="size-3 animate-spin text-muted-foreground" aria-hidden />
             )}
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
+
+          {aiPanel && (
+            <div className="mt-2 rounded-lg border border-border bg-muted/30 p-2.5">
+              <p className="text-[11px] text-muted-foreground">
+                {aiPanel === "generate"
+                  ? "Describe the post — the AI writes caption options for this platform."
+                  : "The AI rewrites the current caption without changing its facts."}
+              </p>
+              <Input
+                value={aiBrief}
+                onChange={(event) => setAiBrief(event.target.value)}
+                placeholder={
+                  aiPanel === "generate" ? "What is this post about?" : "Optional: what should change?"
+                }
+                className="mt-1.5 h-8 text-[12px]"
+              />
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <Input
+                  value={aiTone}
+                  onChange={(event) => setAiTone(event.target.value)}
+                  placeholder="Tone (optional)"
+                  className="h-7 w-36 text-[11.5px]"
+                />
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <input
+                    type="checkbox"
+                    checked={aiIncludeTags}
+                    onChange={(event) => setAiIncludeTags(event.target.checked)}
+                    className="size-3 accent-[var(--accent-ink)]"
+                  />
+                  Include hashtags
+                </label>
+                <div className="ml-auto flex items-center gap-1.5">
+                  <Button type="button" variant="ghost" size="sm" className="h-7" onClick={() => setAiPanel(null)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-7"
+                    onClick={() => runAi(aiPanel === "generate" ? "caption" : "enhance")}
+                    disabled={aiBusy !== null}
+                  >
+                    {aiBusy ? (
+                      <Loader2 className="size-3 animate-spin" aria-hidden />
+                    ) : (
+                      <Sparkles className="size-3" aria-hidden />
+                    )}
+                    Run
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {aiError && (
+            <p className="mt-2 rounded-md bg-[var(--warn-soft)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--warn-ink)]">
+              {aiError}
+            </p>
+          )}
+
+          {aiOptions.length > 0 && (
+            <div className="mt-2 rounded-lg border border-border p-2">
+              <div className="mb-1.5 flex items-center justify-between">
+                <p className="text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground">
+                  Options{aiModel ? ` · ${aiModel}` : ""}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setAiOptions([])}
+                  className="text-[10.5px] text-muted-foreground hover:text-foreground"
+                >
+                  Dismiss
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {aiOptions.map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    onClick={() => applyAiOption(option, aiTask ?? "caption")}
+                    className="block w-full rounded-md border border-border px-2 py-1.5 text-left transition-colors hover:bg-muted"
+                  >
+                    <span className="line-clamp-4 whitespace-pre-wrap text-[12px] leading-relaxed">
+                      {option}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </ComposerSection>
+
+        <ComposerSection
+          step="3"
+          title="Media"
+          description="Attach up to ten items. Each network's limits are checked before publishing."
+          action={
+            <button
+              type="button"
+              onClick={() => setShowMediaPicker((value) => !value)}
+              className="inline-flex shrink-0 items-center gap-1 text-[11.5px] text-muted-foreground hover:text-foreground"
+            >
+              <ImagePlus className="size-3.5" aria-hidden />
+              {showMediaPicker ? "Hide uploader" : "Upload"}
+            </button>
+          }
+        >
+          {showMediaPicker && <MediaUploader className="mb-3" compact />}
+
+          {media.length === 0 ? (
+            <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-[11.5px] text-muted-foreground">
+              No media yet. Upload an image or video, or continue with a text-only post where the
+              platform allows it.
+            </p>
+          ) : (
+            <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
+              {media.slice(0, 18).map((asset) => {
+                const selected = mediaIds.includes(asset.id);
+                const position = mediaIds.indexOf(asset.id);
+                return (
+                  <button
+                    key={asset.id}
+                    type="button"
+                    onClick={() => toggleMedia(asset.id)}
+                    className={cn(
+                      "group relative aspect-square overflow-hidden rounded-md ring-1 transition-all",
+                      selected ? "ring-2 ring-[var(--accent-ink)]" : "ring-foreground/10 hover:ring-foreground/25",
+                    )}
+                    aria-pressed={selected}
+                    aria-label={`${selected ? "Remove" : "Select"} ${asset.filename}`}
+                  >
+                    {asset.kind === "video" ? (
+                      <video src={asset.url} className="size-full object-cover" muted aria-hidden />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={asset.url} alt="" className="size-full object-cover" />
+                    )}
+                    {selected && (
+                      <span className="absolute right-1 top-1 flex size-4 items-center justify-center rounded-full bg-[var(--accent-ink)] text-[9px] font-bold text-white">
+                        {position + 1}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {mediaIds.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {selectedMedia.map((asset) => (
+                <span
+                  key={asset.id}
+                  className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+                >
+                  {asset.filename.slice(0, 22)}
+                  <button type="button" onClick={() => toggleMedia(asset.id)} aria-label="Remove media">
+                    <X className="size-2.5" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+        </ComposerSection>
+
+        <ComposerSection
+          step="4"
+          title="Schedule & publish"
+          description={
+            schedulerConfigured
+              ? "The background scheduler publishes due posts, even when this tab is closed."
+              : "Add Inngest keys so scheduled posts fire without the browser open."
+          }
+          action={
+            <span
+              className={cn(
+                "shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium",
+                schedulerConfigured
+                  ? "bg-[var(--success-soft)] text-[var(--success-ink)]"
+                  : "bg-[var(--warn-soft)] text-[var(--warn-ink)]",
+              )}
+            >
+              {schedulerConfigured ? "Automatic" : "No scheduler"}
+            </span>
+          }
+        >
+          <div className="flex flex-wrap items-center gap-2">
             <Input
               type="datetime-local"
               value={scheduledAt}
@@ -465,6 +773,45 @@ export function Composer({
               Tomorrow 9am
             </Button>
           </div>
+
+          {selectedPlatforms.length > 0 && (
+            <div className="mt-3 border-t border-border pt-3">
+              <div className="mb-1.5 flex items-center justify-between">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                  Checks
+                </p>
+                <span className="text-[10.5px] text-muted-foreground numeral">
+                  {platformValidation.filter((entry) => entry.errors.length === 0 && entry.warnings.length === 0).length}{" "}
+                  / {platformValidation.length} ready
+                </span>
+              </div>
+              <ul className="space-y-1.5">
+              {platformValidation.map((entry) => {
+                const messages = [...entry.errors, ...entry.warnings];
+                const ready = messages.length === 0;
+                return (
+                  <li key={entry.platform} className="flex items-start gap-1.5 text-[11.5px] leading-relaxed">
+                    {ready ? (
+                      <Check className="mt-0.5 size-3 shrink-0 text-[var(--success-ink)]" aria-hidden />
+                    ) : (
+                      <CircleAlert
+                        className={cn(
+                          "mt-0.5 size-3 shrink-0",
+                          entry.errors.length > 0 ? "text-[var(--danger-ink)]" : "text-[var(--warn-ink)]",
+                        )}
+                        aria-hidden
+                      />
+                    )}
+                    <span className={entry.errors.length > 0 ? "text-[var(--danger-ink)]" : "text-muted-foreground"}>
+                      <span className="font-medium text-foreground">{getPlatform(entry.platform)?.label}</span>{" "}
+                      {ready ? "ready to publish" : messages.join(" · ")}
+                    </span>
+                  </li>
+                );
+              })}
+              </ul>
+            </div>
+          )}
 
           <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-3">
             <Button
@@ -485,13 +832,14 @@ export function Composer({
               disabled={busy !== null}
             >
               {busy === "schedule" && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
+              <CalendarClock className="size-3.5" aria-hidden />
               Schedule
             </Button>
             <Button
               type="button"
               size="lg"
               onClick={() => submit("now")}
-              disabled={busy !== null}
+              disabled={busy !== null || blockingErrors.length > 0}
               className="ml-auto"
             >
               {busy === "now" ? (
@@ -503,8 +851,8 @@ export function Composer({
             </Button>
           </div>
           <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-            Scheduling stores the time in PostgreSQL and hands execution to background jobs. SOCIALIQ
-            never reports a post as published without a provider confirmation.
+            SOCIALIQ never reports a post as published without a provider confirmation. Publishing
+            results appear on the calendar.
           </p>
 
           {initial?.id && (
@@ -525,7 +873,7 @@ export function Composer({
               </ConfirmForm>
             </div>
           )}
-        </section>
+        </ComposerSection>
 
         {result && !result.ok && result.details && (
           <div className="rounded-xl border border-[var(--danger-ink)]/20 bg-[var(--danger-soft)] p-4">
@@ -614,8 +962,13 @@ export function Composer({
             {activeConnection && activeConnection.status !== "active" && (
               <div className="mt-2 flex items-start gap-2 rounded-lg bg-[var(--warn-soft)] px-3 py-2 text-[11px] leading-relaxed text-[var(--warn-ink)]">
                 <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />
-                This account is {activeConnection.status}. The provider will reject publishing until
-                the connection is active.{" "}
+                {activeConnection.status === "pending"
+                  ? "Authorization for this account is still pending — the network has not confirmed the grant."
+                  : `This account is ${activeConnection.status}.`}{" "}
+                The provider will reject publishing until it is active.{" "}
+                <Link href="/dashboard/accounts" className="underline underline-offset-2">
+                  Check status
+                </Link>
                 <form action={disconnectAccount} className="ml-1">
                   <input type="hidden" name="connectionId" value={activeConnection.id} />
                   <button type="submit" className="underline underline-offset-2">

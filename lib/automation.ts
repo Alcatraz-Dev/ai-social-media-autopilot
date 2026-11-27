@@ -541,30 +541,6 @@ export async function runAutomation(commentId: string): Promise<AutomationResult
   return result;
 }
 
-/** Test harness for the rule builder: evaluates a rule against sample text. */
-export async function testRule(rule: AutomationRule, sample: string) {
-  const classification = isAiConfigured ? await classifyComment({
-    body: sample,
-    platform: (rule.platforms[0] as Platform) ?? "facebook",
-    workspaceId: rule.workspaceId,
-  }) : heuristicClassify(sample);
-
-  const matches =
-    rule.matchType === "keyword"
-      ? rule.keywords.some((keyword) => keyword && sample.toLowerCase().includes(keyword.toLowerCase()))
-      : rule.matchType === "sentiment"
-        ? rule.categories.includes(classification.sentiment)
-        : rule.matchType === "category"
-          ? rule.categories.includes(classification.category)
-          : true;
-
-  return {
-    matches,
-    classification,
-    humanReview: SENSITIVE.some((term) => sample.toLowerCase().includes(term)) || classification.sentiment === "spam",
-  };
-}
-
 export async function latestExecutions(workspaceId: string, limit = 20) {
   return db
     .select({

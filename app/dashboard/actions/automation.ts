@@ -4,9 +4,8 @@ import { revalidatePath } from "next/cache";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { activityLogs, automationRules, workspaces, type AutomationRule } from "@/db/schema";
+import { activityLogs, automationRules, workspaces } from "@/db/schema";
 import { requireWorkspace } from "@/lib/session";
-import { testRule } from "@/lib/automation";
 import { isAiConfigured } from "@/lib/ai";
 import { PLATFORMS } from "@/lib/platforms";
 
@@ -226,47 +225,7 @@ export async function setAutomationsPaused(paused: boolean): Promise<RuleResult>
   return { ok: true, message: paused ? "All automations paused." : "Automations resumed." };
 }
 
-export async function testRuleDraft(input: {
-  matchType: "keyword" | "sentiment" | "category" | "any";
-  keywords: string[];
-  categories: string[];
-  platforms: string[];
-  sample: string;
-}) {
-  const { workspace } = await requireWorkspace();
-  const sample = input.sample.trim();
-  if (!sample) return { ok: false as const, message: "Paste a sample comment to test." };
 
-  const synthetic = {
-    id: "00000000-0000-0000-0000-000000000000",
-    workspaceId: workspace.id,
-    name: "test",
-    description: "",
-    enabled: true,
-    priority: 100,
-    matchType: input.matchType,
-    keywords: input.keywords,
-    categories: input.categories,
-    platforms: input.platforms,
-    actions: {},
-    replyMode: "suggest",
-    replyInstructions: "",
-    replyTemplate: "",
-    requireApproval: true,
-    dailyLimit: 10,
-    cooldownMinutes: 0,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  } satisfies AutomationRule;
 
-  const result = await testRule(synthetic, sample);
-  return {
-    ok: true as const,
-    message: result.matches ? "The rule matches this comment." : "The rule does not match.",
-    matches: result.matches,
-    classification: result.classification,
-    humanReview: result.humanReview,
-  };
-}
 
 

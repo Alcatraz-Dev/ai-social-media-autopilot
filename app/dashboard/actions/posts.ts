@@ -15,7 +15,8 @@ import {
 import { requireWorkspace } from "@/lib/session";
 import { getPlatform, validateCaption, isPlatform, type Platform } from "@/lib/platforms";
 import { dispatchJob } from "@/lib/jobs";
-import { isJobsConfigured } from "@/lib/env";
+import { inngest } from "@/inngest/client";
+import { isInngestConfigured, isJobsConfigured } from "@/lib/env";
 import { publishQueuedPost } from "@/lib/publishing";
 
 const payloadSchema = z.object({
@@ -216,35 +217,70 @@ export async function savePost(input: unknown): Promise<SavePostResult> {
   });
 
   if (data.mode === "schedule" && scheduledAt) {
-    const msAhead = scheduledAt.getTime() - Date.now();
-    const withinJobWindow = msAhead <= 7 * 24 * 60 * 60 * 1000;
-    if (!isJobsConfigured) {
-      warnings.push(
-        "CloudHike Jobs is not configured, so nothing will fire at the scheduled time until it is. Configure JOBS_API_URL/JOBS_API_KEY and run the dispatcher.",
-      );
-    } else if (withinJobWindow) {
-      const dispatch = await dispatchJob({
-        kind: "publish_post",
-        path: "/api/jobs/publish",
-        body: { postId },
-        runAt: scheduledAt,
-        workspaceId: workspace.id,
-        idempotencyKey: `publish:${postId}`,
-      });
-      if (!dispatch.dispatched) {
+    if (isInngestConfigured) {
+      try {
+        // Inngest runs this at the exact time; the one-minute dispatcher is a
+        // second safety net, and both paths share the same atomic row claim.
+        await inngest.send({
+          name: "socialiq/post.publish",
+          data: { postId, reason: "scheduled" },
+          ts: scheduledAt.getTime(),
+        });
+      } catch (error) {
         warnings.push(
-          `The post is saved and scheduled, but the background job was not accepted: ${dispatch.reason}`,
+          `Saved and scheduled. The Inngest event could not be queued (${error instanceof Error ? error.message : "unknown error"}); the dispatcher will pick it up within a minute.`,
+        );
+      }
+    } else if (isJobsConfigured) {
+      const msAhead = scheduledAt.getTime() - Date.now();
+      if (msAhead <= 7 * 24 * 60 * 60 * 1000) {
+        const dispatch = await dispatchJob({
+          kind: "publish_post",
+          path: "/api/jobs/publish",
+          body: { postId },
+          runAt: scheduledAt,
+          workspaceId: workspace.id,
+          idempotencyKey: `publish:${postId}`,
+        });
+        if (!dispatch.dispatched) {
+          warnings.push(
+            `The post is saved and scheduled, but the background job was not accepted: ${dispatch.reason}`,
+          );
+        }
+      } else {
+        warnings.push(
+          "This schedule is more than 7 days out and no Inngest keys are set. Add INNGEST_EVENT_KEY and INNGEST_SIGNING_KEY so it fires automatically.",
         );
       }
     } else {
       warnings.push(
-        "This schedule is more than 7 days out (the CloudHike Jobs runAt limit). It relies on the recurring dispatcher.",
+        "No scheduler is configured. Add INNGEST_EVENT_KEY and INNGEST_SIGNING_KEY so scheduled posts fire without the browser open.",
       );
     }
   }
 
   if (data.mode === "now") {
-    if (isJobsConfigured) {
+    if (isInngestConfigured) {
+      try {
+        await inngest.send({
+          name: "socialiq/post.publish",
+          data: { postId, reason: "now" },
+        });
+        warnings.push(
+          "Publishing is running in the background. Refresh the calendar to see each provider result.",
+        );
+      } catch (error) {
+        warnings.push(
+          `Background dispatch failed (${error instanceof Error ? error.message : "unknown error"}); publishing inline now.`,
+        );
+        const result = await publishQueuedPost(postId!, { force: true });
+        warnings.push(
+          ...(result.outcomes ?? [])
+            .filter((outcome) => !outcome.ok)
+            .map((outcome) => `${outcome.platform}: ${outcome.error ?? "failed"}`),
+        );
+      }
+    } else if (isJobsConfigured) {
       const dispatch = await dispatchJob({
         kind: "publish_post",
         path: "/api/jobs/publish",
@@ -255,10 +291,10 @@ export async function savePost(input: unknown): Promise<SavePostResult> {
       if (!dispatch.dispatched) {
         warnings.push(`Job dispatch failed: ${dispatch.reason}`);
       } else {
-        warnings.push("Publishing was handed to CloudHike Jobs. Refresh the calendar for the result.");
+        warnings.push("Publishing was handed to the background queue. Refresh the calendar for the result.");
       }
     } else {
-      const result = await publishQueuedPost(postId!);
+      const result = await publishQueuedPost(postId!, { force: true });
       warnings.push(
         ...(result.outcomes ?? [])
           .filter((outcome) => !outcome.ok)
@@ -343,13 +379,28 @@ export async function retryPost(formData: FormData) {
     .limit(1);
   if (!post) return;
 
+  if (isInngestConfigured) {
+    try {
+      // The replay function resets failed targets and retries them durably.
+      await inngest.send({
+        name: "socialiq/post.replay",
+        data: { postId: post.id, reason: "replay" },
+      });
+      revalidatePath("/dashboard/calendar");
+      revalidatePath("/dashboard");
+      return;
+    } catch {
+      // Fall through to the inline retry so the button never silently does nothing.
+    }
+  }
+
   await db
     .update(postPlatforms)
     .set({ status: "scheduled", error: null, updatedAt: new Date() })
     .where(and(eq(postPlatforms.postId, post.id), eq(postPlatforms.status, "failed")));
   await db.update(posts).set({ status: "scheduled", updatedAt: new Date() }).where(eq(posts.id, post.id));
 
-  await publishQueuedPost(post.id);
+  await publishQueuedPost(post.id, { force: true });
   revalidatePath("/dashboard/calendar");
   revalidatePath("/dashboard");
 }

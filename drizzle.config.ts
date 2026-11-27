@@ -1,12 +1,14 @@
 import { defineConfig } from 'drizzle-kit';
 
-// CloudHike puts the app behind a PgBouncer transaction pooler. DDL and advisory
-// locks need a session, so migrations use DIRECT_URL and only fall back to
-// DATABASE_URL when the database is not pooled.
-const migrationUrl = process.env.DIRECT_URL?.trim() || process.env.DATABASE_URL?.trim();
+// Migrations need a session: on Neon that is the direct (unpooled) endpoint.
+// `neon deploy` writes DATABASE_URL_UNPOOLED, so use it before the pooled URL.
+const migrationUrl =
+  process.env.DIRECT_URL?.trim() ||
+  process.env.DATABASE_URL_UNPOOLED?.trim() ||
+  process.env.DATABASE_URL?.trim();
 
 if (!migrationUrl) {
-  throw new Error('Set DIRECT_URL (preferred on CloudHike) or DATABASE_URL before running drizzle-kit.');
+  throw new Error('Set DATABASE_URL (or DATABASE_URL_UNPOOLED / DIRECT_URL) before running drizzle-kit.');
 }
 
 export default defineConfig({

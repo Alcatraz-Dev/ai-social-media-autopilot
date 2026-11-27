@@ -35,3 +35,9 @@ next-env.d.ts
 
 # Local media fallback when CloudHike Storage is not configured
 .data/
+
+# Neon CLI local context and agent tooling
+.neon
+.claude/skills/
+skills-lock.json
+

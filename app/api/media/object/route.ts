@@ -14,7 +14,7 @@ const MIME_BY_EXT: Record<string, string> = {
   ".webm": "video/webm",
 };
 
-/** Serves local-mode objects through an HMAC-signed key. S3 mode uses presigned URLs. */
+/** Serves local-mode objects through an HMAC-signed key. ImageKit serves its own CDN URLs. */
 export async function GET(request: Request) {
   if (storageDriver() !== "local") {
     return new Response("Use the signed storage URL.", { status: 404 });
@@ -29,7 +29,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    const bytes = await getObject(key);
+    const bytes = await getObject({ key, driver: "local" });
     const contentType = MIME_BY_EXT[path.extname(key).toLowerCase()] ?? "application/octet-stream";
     return new Response(new Uint8Array(bytes), {
       headers: {

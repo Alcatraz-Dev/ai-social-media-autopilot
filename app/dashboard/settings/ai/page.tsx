@@ -45,7 +45,7 @@ export default async function AiSettingsPage() {
         <div className="surface p-3">
           <p className="label-caps">Provider</p>
           <p className="mt-1 text-[12.5px] font-medium">
-            {isAiConfigured ? "CloudHike AI (configured)" : "Not configured"}
+            {isAiConfigured ? "Connected" : "Not configured"}
           </p>
         </div>
         <div className="surface p-3">

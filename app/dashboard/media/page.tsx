@@ -37,8 +37,8 @@ export default async function MediaPage({
         title="Media"
         description={
           isStorageConfigured
-            ? "Files live in your private CloudHike Storage bucket and are served through short-lived signed URLs."
-            : "Storage is not configured, so uploads are kept in the local .data/uploads folder and served through signed links. Add the S3_* variables for CloudHike Storage before deploying."
+            ? "Your library, kept private and served through short-lived signed links."
+            : "Uploads are stored on this server for now. Cloud media storage is not switched on yet."
         }
         actions={
           <Link href="/dashboard/publisher">
@@ -62,9 +62,12 @@ export default async function MediaPage({
                 aria-label="Search media"
               />
             </form>
-            <p className="text-[11px] text-muted-foreground numeral">
-              {assets.length} assets · {images} images · {videos} videos · {formatBytes(totalBytes)}
-            </p>
+            <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground numeral">
+              <span><b className="font-medium text-foreground">{assets.length}</b> assets</span>
+              <span><b className="font-medium text-foreground">{images}</b> images</span>
+              <span><b className="font-medium text-foreground">{videos}</b> videos</span>
+              <span>{formatBytes(totalBytes)}</span>
+            </div>
           </div>
 
           {assets.length === 0 ? (
@@ -76,7 +79,10 @@ export default async function MediaPage({
           ) : (
             <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
               {assets.map((asset) => (
-                <li key={asset.id} className="group overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+                <li
+                  key={asset.id}
+                  className="group relative overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10 transition-shadow hover:shadow-[0_18px_44px_-34px_oklch(0_0_0/60%)]"
+                >
                   <div className="relative aspect-square bg-muted">
                     {asset.kind === "video" ? (
                       <video src={asset.url} className="size-full object-cover" muted aria-hidden />
@@ -84,9 +90,10 @@ export default async function MediaPage({
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={asset.url} alt={asset.filename} className="size-full object-cover" />
                     )}
-                    <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[9.5px] font-medium uppercase tracking-wide text-white">
+                    <span className="absolute left-1.5 top-1.5 rounded bg-black/60 px-1.5 py-0.5 text-[9.5px] font-medium uppercase tracking-wide text-white backdrop-blur-sm">
                       {asset.kind}
                     </span>
+                    <span className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/35 via-transparent to-transparent opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
                     <div className="absolute right-1.5 top-1.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                       <ConfirmForm
                         action={deleteMedia}
@@ -122,10 +129,10 @@ export default async function MediaPage({
           <div className="mt-3 rounded-lg border border-border bg-card p-3 text-[11px] leading-relaxed text-muted-foreground">
             <p className="label-caps mb-1.5">Storage rules</p>
             <ul className="space-y-1">
-              <li>Buckets stay private; downloads use expiring signed URLs.</li>
+              <li>Files stay private; downloads use expiring signed links.</li>
               <li>Images up to 15 MB, video up to 100 MB.</li>
-              <li>Large files are never written to PostgreSQL.</li>
-              <li>FFmpeg transcoding is not enabled in this build.</li>
+              <li>Images are resized to 2048px and re-encoded.</li>
+              <li>Videos are stored exactly as uploaded.</li>
             </ul>
           </div>
         </aside>

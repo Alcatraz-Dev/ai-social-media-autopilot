@@ -3,7 +3,7 @@ import { desc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { postPlatforms, posts } from "@/db/schema";
 import { requireWorkspace } from "@/lib/session";
-import { isJobsConfigured } from "@/lib/env";
+import { isSchedulerConfigured } from "@/lib/env";
 import { PageHeader } from "@/components/page-header";
 import { CalendarBoard, type CalendarPost } from "./calendar-client";
 
@@ -56,7 +56,7 @@ export default async function CalendarPage() {
         title="Publishing calendar"
         description="Every draft, scheduled delivery and provider-confirmed publication. Drag to reschedule; the change is written to PostgreSQL and re-queued."
       />
-      <CalendarBoard posts={calendarPosts} jobsConfigured={isJobsConfigured} />
+      <CalendarBoard posts={calendarPosts} schedulerConfigured={isSchedulerConfigured} />
     </div>
   );
 }

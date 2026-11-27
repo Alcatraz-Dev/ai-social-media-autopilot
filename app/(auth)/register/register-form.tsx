@@ -11,7 +11,11 @@ import { signUpAction, type SignUpState } from "../actions";
 
 const initial: SignUpState = {};
 
-export function RegisterForm({ authUrl, appUrl }: { authUrl: string | null; appUrl: string }) {
+export function RegisterForm({
+  providers,
+}: {
+  providers: Record<"google" | "github", boolean>;
+}) {
   const [state, action, pending] = useActionState(signUpAction, initial);
 
   if (state.verificationRequired) {
@@ -23,10 +27,7 @@ export function RegisterForm({ authUrl, appUrl }: { authUrl: string | null; appU
           The account for <span className="font-medium text-foreground">{state.email}</span> was
           created. Open the verification link in your inbox, then sign in to create your workspace.
         </p>
-        <p className="mt-3 rounded-md bg-[var(--warn-soft)] px-3 py-2 text-[12px] text-[var(--warn-ink)]">
-          CloudHike Auth requires a verified email before a session is issued, so no workspace exists
-          yet.
-        </p>
+
         <Link href="/login">
           <Button className="mt-5 h-9 w-full">Go to sign in</Button>
         </Link>
@@ -43,7 +44,7 @@ export function RegisterForm({ authUrl, appUrl }: { authUrl: string | null; appU
       </p>
 
       <div className="mb-5">
-        <SocialButtons authUrl={authUrl} appUrl={appUrl} next="/dashboard" />
+        <SocialButtons next="/dashboard" providers={providers} />
       </div>
 
       <form action={action} className="space-y-4" noValidate>
@@ -96,7 +97,12 @@ export function RegisterForm({ authUrl, appUrl }: { authUrl: string | null; appU
         </Button>
       </form>
 
-      <p className="mt-5 text-center text-[12.5px] text-muted-foreground">
+      <p className="mt-3 text-center text-[11.5px] leading-relaxed text-muted-foreground">
+        Had an account before the auth migration? Use the same email — your existing workspace,
+        posts and connections reattach automatically.
+      </p>
+
+      <p className="mt-4 text-center text-[12.5px] text-muted-foreground">
         Already have an account?{" "}
         <Link href="/login" className="font-medium text-foreground underline underline-offset-4">
           Sign in

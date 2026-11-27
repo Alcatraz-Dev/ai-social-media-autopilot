@@ -127,6 +127,37 @@ export async function deleteConnectedAccount(accountId: string): Promise<void> {
   await request(`/connected_accounts/${encodeURIComponent(accountId)}`, { method: "DELETE" });
 }
 
+/**
+ * Returns an auth config for a toolkit, creating a Composio-managed one when
+ * the project has none. A fresh Composio project has zero auth configs, which
+ * previously dead-ended the connect flow with `no_auth_config` even though the
+ * API key was valid.
+ */
+export async function ensureAuthConfig(toolkitSlug: string): Promise<string> {
+  const existing = await listAuthConfigs(toolkitSlug);
+  const managed = existing.find((config) => config.managed) ?? existing[0];
+  if (managed) return managed.id;
+
+  const created = await request<{
+    auth_config?: { id?: string };
+    id?: string;
+  }>("/auth_configs", {
+    method: "POST",
+    body: JSON.stringify({
+      toolkit: { slug: toolkitSlug },
+      auth_config: { type: "use_composio_managed_auth" },
+    }),
+  });
+
+  const authConfigId = created.auth_config?.id ?? created.id;
+  if (!authConfigId) {
+    throw new ComposioError(
+      `Composio did not return an auth config for ${toolkitSlug}. Enable managed auth for this toolkit in the Composio dashboard.`,
+    );
+  }
+  return authConfigId;
+}
+
 export async function listAuthConfigs(toolkitSlug: string): Promise<
   Array<{ id: string; toolkitSlug: string; authScheme?: string; managed?: boolean }>
 > {

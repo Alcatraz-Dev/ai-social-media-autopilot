@@ -65,9 +65,9 @@ export default function LandingPage() {
     <div className="min-h-svh bg-background">
       <header className="sticky top-0 z-40 border-b border-border bg-background/85 backdrop-blur-md">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between px-5">
-          <Link href="/" className="flex items-center gap-2.5" aria-label="SOCIALIQ home">
+          <Link href="/" className="flex items-center gap-2.5" aria-label="SchedulAl home">
             <BrandMark size={28} />
-            <span className="text-[14px] font-semibold tracking-[0.14em]">SOCIALIQ</span>
+            <span className="text-[14px] font-semibold tracking-[0.14em]">SchedulAl</span>
           </Link>
           <nav className="hidden items-center gap-6 md:flex" aria-label="Main">
             <a href="#capabilities" className="text-[12.5px] text-muted-foreground hover:text-foreground">
@@ -113,7 +113,7 @@ export default function LandingPage() {
                 what it <span className="italic text-[var(--accent-ink)]">actually</span> published.
               </h1>
               <p className="mx-auto mt-5 max-w-xl text-[14.5px] leading-relaxed text-muted-foreground">
-                SOCIALIQ composes, previews, schedules and answers across Instagram, Facebook,
+                SchedulAl composes, previews, schedules and answers across Instagram, Facebook,
                 TikTok, YouTube, LinkedIn and Threads — with an automation engine that verifies
                 every action against the network instead of assuming it worked.
               </p>
@@ -396,7 +396,7 @@ export default function LandingPage() {
       <footer className="mx-auto flex w-full max-w-6xl flex-col gap-3 px-5 py-8 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-2.5">
           <BrandMark size={24} />
-          <span className="text-[12px] font-semibold tracking-[0.14em]">SOCIALIQ</span>
+          <span className="text-[12px] font-semibold tracking-[0.14em]">SchedulAl</span>
         </div>
         <p className="text-[11.5px] text-muted-foreground">
           Previews are simulated. Metrics are provider-reported or absent — never invented.

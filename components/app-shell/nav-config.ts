@@ -39,5 +39,5 @@ export const NAV_GROUPS: NavItem["group"][] = ["Workspace", "Create", "Engage", 
 export const SETTINGS_LINKS = [
   { label: "Profile & workspace", href: "/dashboard/settings/profile", description: "Your account, plan and workspace name" },
   { label: "AI & brand voice", href: "/dashboard/settings/ai", description: "Model, budget, brand facts the AI may use" },
-  { label: "Notifications", href: "/dashboard/settings/notifications", description: "What SOCIALIQ should tell you about" },
+  { label: "Notifications", href: "/dashboard/settings/notifications", description: "What SchedulAl should tell you about" },
 ];

@@ -22,7 +22,7 @@ export default async function ProfileSettingsPage() {
       <PageHeader
         eyebrow="Account"
         title="Profile & workspace"
-        description="How you appear inside SOCIALIQ and which timezone the queue uses."
+        description="How you appear inside SchedulAl and which timezone the queue uses."
       />
       <div className="surface max-w-2xl p-4">
         <ProfileForm

@@ -1,8 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { activityLogs, socialConnections } from "@/db/schema";
 import { requireWorkspace } from "@/lib/session";
@@ -11,13 +12,26 @@ import {
   ComposioError,
   createConnectionLink,
   deleteConnectedAccount,
-  listAuthConfigs,
-  listConnectedAccounts,
+  ensureAuthConfig,
 } from "@/lib/composio";
+import { reconcileConnections } from "@/lib/connections";
 import { PLATFORM_SPECS, isPlatform, type Platform } from "@/lib/platforms";
 
 function capabilitiesFor(platform: Platform) {
   return { ...PLATFORM_SPECS[platform].capabilities };
+}
+
+/**
+ * Where Composio should send the user after consent. Built from the request so
+ * local development returns to localhost:3000 and deployed runs return to the
+ * deployment's own host, regardless of NEXT_PUBLIC_APP_URL.
+ */
+async function requestOrigin(): Promise<string> {
+  const h = await headers();
+  const host = h.get("host");
+  if (!host) return serverEnv.appUrl;
+  const protocol = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
+  return `${protocol}://${host}`;
 }
 
 export async function connectPlatform(formData: FormData) {
@@ -30,19 +44,23 @@ export async function connectPlatform(formData: FormData) {
     redirect("/dashboard/accounts/connect?error=composio_missing");
   }
 
-  let authConfigId: string | undefined;
-  let link: { redirectUrl: string; id?: string };
-
+  let authConfigId: string;
   try {
-    const configs = await listAuthConfigs(platform);
-    authConfigId = configs[0]?.id;
-    if (!authConfigId) {
-      redirect(`/dashboard/accounts/connect?error=no_auth_config&platform=${platform}`);
-    }
+    // Creates a Composio-managed auth config on first use; the API key is
+    // enough, so a brand-new project no longer needs manual dashboard setup.
+    authConfigId = await ensureAuthConfig(platform);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "link_failed";
+    redirect(`/dashboard/accounts/connect?error=${encodeURIComponent(message)}&platform=${platform}`);
+  }
+
+  let link: { redirectUrl: string; id?: string };
+  try {
+    const origin = await requestOrigin();
     link = await createConnectionLink({
       authConfigId,
       userId: workspace.ownerId,
-      callbackUrl: `${serverEnv.appUrl}/dashboard/accounts?connected=${platform}`,
+      callbackUrl: `${origin}/dashboard/accounts?connected=${platform}`,
     });
   } catch (error) {
     if (error instanceof ComposioError) {
@@ -53,17 +71,40 @@ export async function connectPlatform(formData: FormData) {
     redirect(`/dashboard/accounts/connect?error=link_failed&platform=${platform}`);
   }
 
-  await db
-    .insert(socialConnections)
-    .values({
+  const [placeholder] = await db
+    .select()
+    .from(socialConnections)
+    .where(
+      and(
+        eq(socialConnections.workspaceId, workspace.id),
+        eq(socialConnections.platform, platform),
+        ne(socialConnections.status, "disconnected"),
+      ),
+    )
+    .orderBy(desc(socialConnections.createdAt))
+    .limit(1);
+
+  if (placeholder) {
+    // Keep a confirmed grant confirmed; only an unverified row moves back to pending.
+    await db
+      .update(socialConnections)
+      .set({
+        status: placeholder.status === "active" ? "active" : "pending",
+        capabilities: capabilitiesFor(platform),
+        metadata: { ...placeholder.metadata, authConfigId, pendingLinkId: link.id ?? null },
+        updatedAt: new Date(),
+      })
+      .where(eq(socialConnections.id, placeholder.id));
+  } else {
+    await db.insert(socialConnections).values({
       workspaceId: workspace.id,
       platform,
       status: "pending",
       composioUserId: workspace.ownerId,
       capabilities: capabilitiesFor(platform),
       metadata: { authConfigId, pendingLinkId: link.id ?? null },
-    })
-    .onConflictDoNothing();
+    });
+  }
 
   await db.insert(activityLogs).values({
     workspaceId: workspace.id,
@@ -81,68 +122,29 @@ export async function syncConnections() {
     redirect("/dashboard/accounts?error=composio_missing");
   }
 
-  let accounts;
+  let result: { synced: number; active: number };
   try {
-    accounts = await listConnectedAccounts({ userId: workspace.ownerId });
+    result = await reconcileConnections({
+      workspaceId: workspace.id,
+      composioUserId: workspace.ownerId,
+    });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Composio request failed.";
     redirect(`/dashboard/accounts?error=${encodeURIComponent(message)}`);
-  }
-
-  let synced = 0;
-  for (const account of accounts) {
-    if (!isPlatform(account.toolkitSlug)) continue;
-    const platform = account.toolkitSlug;
-    const status =
-      account.status === "ACTIVE"
-        ? "active"
-        : account.status === "EXPIRED" || account.status === "FAILED"
-          ? "expired"
-          : "pending";
-
-    const existing = await db
-      .select({ id: socialConnections.id })
-      .from(socialConnections)
-      .where(eq(socialConnections.composioAccountId, account.id))
-      .limit(1);
-
-    if (existing[0]) {
-      await db
-        .update(socialConnections)
-        .set({
-          status,
-          lastSyncedAt: new Date(),
-          updatedAt: new Date(),
-          capabilities: capabilitiesFor(platform),
-        })
-        .where(eq(socialConnections.id, existing[0].id));
-    } else {
-      await db.insert(socialConnections).values({
-        workspaceId: workspace.id,
-        platform,
-        status,
-        composioAccountId: account.id,
-        composioUserId: workspace.ownerId,
-        handle: account.alias ?? "",
-        displayName: account.alias ?? PLATFORM_SPECS[platform].label,
-        capabilities: capabilitiesFor(platform),
-        metadata: { composioStatus: account.status },
-        lastSyncedAt: new Date(),
-      });
-    }
-    synced += 1;
   }
 
   await db.insert(activityLogs).values({
     workspaceId: workspace.id,
     actorId: user.id,
     type: "connections_synced",
-    message: `Synced ${synced} connected account${synced === 1 ? "" : "s"} from Composio.`,
+    message: `Synced ${result.synced} connected account${
+      result.synced === 1 ? "" : "s"
+    } from Composio (${result.active} active).`,
   });
 
   revalidatePath("/dashboard/accounts");
   revalidatePath("/dashboard");
-  redirect(`/dashboard/accounts?synced=${synced}`);
+  redirect(`/dashboard/accounts?synced=${result.synced}`);
 }
 
 export async function disconnectAccount(formData: FormData) {

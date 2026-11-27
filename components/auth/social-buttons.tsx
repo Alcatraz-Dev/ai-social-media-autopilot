@@ -1,52 +1,44 @@
-import Image from "next/image";
-import { buttonVariants } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { GitHubLogo, GoogleLogo } from "@/components/auth/provider-logos";
+import { signInSocialAction } from "@/app/(auth)/actions";
 
 type Provider = "google" | "github";
 
-const PROVIDERS: Array<{ id: Provider; label: string; logo: string }> = [
-  { id: "google", label: "Google", logo: "/auth-google.svg" },
-  { id: "github", label: "GitHub", logo: "/auth-github.svg" },
+const PROVIDERS: Array<{
+  id: Provider;
+  label: string;
+  Logo: (props: { className?: string }) => React.ReactElement;
+}> = [
+  { id: "google", label: "Google", Logo: GoogleLogo },
+  { id: "github", label: "GitHub", Logo: GitHubLogo },
 ];
 
 /**
- * CloudHike hands the session token back in the URL fragment, so the browser is
- * sent to our own /auth/complete page rather than straight into the dashboard.
- * Plain links keep the OAuth start a full-page navigation.
+ * Better Auth exposes each provider at /api/auth/sign-in/social. The server
+ * action hands back the provider URL, so this stays a plain form POST.
  */
 export function SocialButtons({
-  authUrl,
-  appUrl,
   next,
+  providers,
 }: {
-  authUrl: string | null;
-  appUrl: string;
   next: string;
+  providers: Record<Provider, boolean>;
 }) {
-  if (!authUrl) return null;
-
-  const completeUrl = `${appUrl}/auth/complete?next=${encodeURIComponent(next)}`;
+  const available = PROVIDERS.filter((provider) => providers[provider.id]);
+  if (available.length === 0) return null;
 
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 gap-2">
-        {PROVIDERS.map((provider) => (
-          <a
-            key={provider.id}
-            href={`${authUrl}/social/${provider.id}?to=${encodeURIComponent(completeUrl)}`}
-            rel="nofollow"
-            className={cn(buttonVariants({ variant: "outline" }), "h-9 gap-2")}
-          >
-            <Image
-              src={provider.logo}
-              alt=""
-              width={16}
-              height={16}
-              unoptimized
-              className="size-4"
-            />
-            <span>{provider.label}</span>
-          </a>
+        {available.map((provider) => (
+          <form key={provider.id} action={signInSocialAction}>
+            <input type="hidden" name="provider" value={provider.id} />
+            <input type="hidden" name="next" value={next} />
+            <Button type="submit" variant="outline" className="h-9 w-full gap-2">
+              <provider.Logo className="size-4" />
+              <span>{provider.label}</span>
+            </Button>
+          </form>
         ))}
       </div>
 

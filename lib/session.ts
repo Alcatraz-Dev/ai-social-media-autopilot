@@ -1,7 +1,6 @@
 import "server-only";
 
 import { cache } from "react";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { and, eq, sql } from "drizzle-orm";
 import { db } from "@/db";
@@ -15,7 +14,7 @@ import {
   type BrandProfile,
   type Workspace,
 } from "@/db/schema";
-import { getCloudHikeSession, type CloudHikeUser } from "@/lib/cloudhike-auth";
+import { auth } from "@/lib/auth";
 import { isAuthConfigured } from "@/lib/env";
 
 export type SessionUser = {
@@ -26,42 +25,30 @@ export type SessionUser = {
   plan?: string | null;
 };
 
-export const SESSION_COOKIE = "socialiq_session";
-const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
-
-/**
- * CloudHike returns a bearer token and uses no cookies. We own the cookie: it
- * is HTTP-only so page scripts never see the token, and every server render
- * validates it against the provider instead of trusting its contents.
- */
-export async function setSessionCookie(token: string): Promise<void> {
-  (await cookies()).set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: SESSION_MAX_AGE_SECONDS,
-  });
-}
-
-export async function clearSessionCookie(): Promise<void> {
-  (await cookies()).delete(SESSION_COOKIE);
-}
-
-export async function readSessionToken(): Promise<string | null> {
-  return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
+interface AuthIdentity {
+  id: string;
+  email: string;
+  name: string | null;
+  image?: string | null;
+  emailVerified?: boolean;
 }
 
 /** Validated identity for this request, shared across server components. */
-const readAuthUser = cache(async (): Promise<CloudHikeUser | null> => {
+const readAuthUser = cache(async (): Promise<AuthIdentity | null> => {
   if (!isAuthConfigured) return null;
-  const token = await readSessionToken();
-  if (!token) return null;
   try {
-    return await getCloudHikeSession(token);
+    const { data: session } = await auth.getSession();
+    if (!session?.user) return null;
+    return {
+      id: session.user.id,
+      email: session.user.email,
+      name: session.user.name ?? null,
+      image: session.user.image ?? null,
+      emailVerified: session.user.emailVerified,
+    };
   } catch (error) {
     console.warn(
-      "[socialiq] Could not validate the session with CloudHike Auth:",
+      "[socialiq] Could not read the Neon Auth session:",
       error instanceof Error ? error.message : error,
     );
     return null;
@@ -69,11 +56,11 @@ const readAuthUser = cache(async (): Promise<CloudHikeUser | null> => {
 });
 
 /**
- * Maps a CloudHike identity onto the local profile row that owns workspaces.
- * An account created before the provider switch is adopted by email, so its
- * workspace, posts and settings stay attached.
+ * Maps a Better Auth identity onto the local profile row that owns workspaces.
+ * A profile created before the auth move is adopted by email, so its workspace,
+ * posts and settings stay attached.
  */
-async function syncLocalUser(authUser: CloudHikeUser) {
+async function syncLocalUser(authUser: AuthIdentity) {
   const [byAuthId] = await db
     .select()
     .from(user)

@@ -13,12 +13,10 @@ const initial: SignInState = {};
 
 export function LoginForm({
   next,
-  authUrl,
-  appUrl,
+  providers,
 }: {
   next: string;
-  authUrl: string | null;
-  appUrl: string;
+  providers: Record<"google" | "github", boolean>;
 }) {
   const [state, action, pending] = useActionState(signInAction, initial);
 
@@ -31,7 +29,7 @@ export function LoginForm({
       </p>
 
       <div className="mb-5">
-        <SocialButtons authUrl={authUrl} appUrl={appUrl} next={next} />
+        <SocialButtons next={next} providers={providers} />
       </div>
 
       <form action={action} className="space-y-4" noValidate>
@@ -67,9 +65,20 @@ export function LoginForm({
         </div>
 
         {state.error && (
-          <p role="alert" className="rounded-md bg-[var(--danger-soft)] px-3 py-2 text-[12px] text-[var(--danger-ink)]">
-            {state.error}
-          </p>
+          <div
+            role="alert"
+            className="rounded-md bg-[var(--danger-soft)] px-3 py-2 text-[12px] text-[var(--danger-ink)]"
+          >
+            <p>{state.error}</p>
+            {state.hint && (
+              <p className="mt-1.5 text-[11.5px] leading-relaxed opacity-90">
+                {state.hint}{" "}
+                <Link href="/register" className="font-medium underline underline-offset-2">
+                  Create the account
+                </Link>
+              </p>
+            )}
+          </div>
         )}
 
         <Button type="submit" className="h-9 w-full" disabled={pending}>

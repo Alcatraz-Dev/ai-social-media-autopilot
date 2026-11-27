@@ -8,9 +8,9 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
       <aside className="relative hidden flex-col justify-between overflow-hidden border-r border-border bg-sidebar p-10 lg:flex">
         <div className="paper-grid pointer-events-none absolute inset-0 opacity-70" aria-hidden />
         <div className="relative">
-          <Link href="/" className="inline-flex items-center gap-2.5" aria-label="SOCIALIQ home">
+          <Link href="/" className="inline-flex items-center gap-2.5" aria-label="SchedulAl home">
             <BrandMark size={30} />
-            <span className="text-[15px] font-semibold tracking-[0.14em]">SOCIALIQ</span>
+            <span className="text-[15px] font-semibold tracking-[0.14em]">SchedulAl</span>
           </Link>
         </div>
 
@@ -49,7 +49,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         <div className="flex items-center justify-between lg:hidden">
           <Link href="/" className="inline-flex items-center gap-2">
             <BrandMark size={26} />
-            <span className="text-[13.5px] font-semibold tracking-[0.14em]">SOCIALIQ</span>
+            <span className="text-[13.5px] font-semibold tracking-[0.14em]">SchedulAl</span>
           </Link>
         </div>
         <div className="flex flex-1 items-center justify-center py-10">
@@ -59,7 +59,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <Link href="/" className="inline-flex items-center gap-1.5 hover:text-foreground">
             <ArrowLeft className="size-3" /> Back to site
           </Link>
-          <span>SOCIALIQ</span>
+          <span>SchedulAl</span>
         </div>
       </main>
     </div>

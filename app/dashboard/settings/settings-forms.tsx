@@ -233,8 +233,8 @@ export function BrandAndAiForm({
           <p className="label-caps mb-1">Model &amp; cost control</p>
           <p className="text-[11.5px] leading-relaxed text-muted-foreground">
             {aiConfigured
-              ? "Models are read live from your CloudHike AI key. Availability is checked before each request."
-              : "CloudHike AI is not configured. Add AI_BASE_URL and AI_API_KEY to enable generation."}
+              ? "Models are read live from your AI provider. Availability is checked before each request."
+              : "AI writing is not available for this workspace yet."}
           </p>
         </div>
 

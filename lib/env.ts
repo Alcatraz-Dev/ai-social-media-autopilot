@@ -16,9 +16,14 @@ export const serverEnv = {
   appUrl: (process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000").replace(/\/+$/, ""),
   databaseUrl: optional("DATABASE_URL"),
   auth: {
-    url: url("AUTH_URL"),
-    publishableKey: optional("AUTH_PUBLISHABLE_KEY"),
-    secretKey: optional("AUTH_SECRET_KEY"),
+    /** Managed Neon Auth URL for this branch (includes the /auth path). */
+    baseUrl: url("NEON_AUTH_BASE_URL"),
+    /** Signs the app's cached session cookie. Generate with `openssl rand -base64 32`. */
+    cookieSecret: optional("NEON_AUTH_COOKIE_SECRET"),
+    googleId: optional("GOOGLE_CLIENT_ID"),
+    googleSecret: optional("GOOGLE_CLIENT_SECRET"),
+    githubId: optional("GITHUB_CLIENT_ID"),
+    githubSecret: optional("GITHUB_CLIENT_SECRET"),
   },
   ai: {
     baseUrl: url("AI_BASE_URL"),
@@ -33,12 +38,14 @@ export const serverEnv = {
     url: url("JOBS_API_URL"),
     key: optional("JOBS_API_KEY"),
   },
+  inngest: {
+    eventKey: optional("INNGEST_EVENT_KEY"),
+    signingKey: optional("INNGEST_SIGNING_KEY"),
+  },
   storage: {
-    endpoint: url("S3_ENDPOINT"),
-    region: optional("S3_REGION"),
-    bucket: optional("S3_BUCKET"),
-    accessKeyId: optional("S3_ACCESS_KEY_ID"),
-    secretAccessKey: optional("S3_SECRET_ACCESS_KEY"),
+    publicKey: optional("IMAGEKIT_PUBLIC_KEY"),
+    privateKey: optional("IMAGEKIT_PRIVATE_KEY"),
+    urlEndpoint: url("IMAGEKIT_URL_ENDPOINT"),
   },
   email: {
     apiUrl: url("EMAIL_API_URL"),
@@ -55,16 +62,38 @@ export const serverEnv = {
 } as const;
 
 export const isAuthConfigured = Boolean(
-  serverEnv.auth.url && serverEnv.auth.publishableKey && serverEnv.auth.secretKey,
+  serverEnv.auth.baseUrl && serverEnv.auth.cookieSecret,
+);
+/**
+ * Google is enabled on Managed Neon Auth by default (shared development keys).
+ * Set the client pair to replace them with your own OAuth app. GitHub needs an
+ * app of your own, so it only appears once the pair is set.
+ */
+export const isGoogleAuthConfigured = true;
+export const isGithubAuthConfigured = Boolean(
+  serverEnv.auth.githubId && serverEnv.auth.githubSecret,
 );
 export const isAiConfigured = Boolean(serverEnv.ai.baseUrl && serverEnv.ai.apiKey);
 export const isComposioConfigured = Boolean(serverEnv.composio.apiKey);
 export const isJobsConfigured = Boolean(serverEnv.jobs.url && serverEnv.jobs.key);
+export const isInngestConfigured = Boolean(
+  serverEnv.inngest.eventKey && serverEnv.inngest.signingKey,
+);
+/**
+ * A scheduler is anything that fires scheduled posts without the browser open.
+ * Inngest is the supported engine; the legacy Jobs integration only counts when
+ * Inngest keys are absent.
+ */
+export const schedulerProvider: "inngest" | "jobs" | "none" = isInngestConfigured
+  ? "inngest"
+  : isJobsConfigured
+    ? "jobs"
+    : "none";
+export const isSchedulerConfigured = schedulerProvider !== "none";
 export const isStorageConfigured = Boolean(
-  serverEnv.storage.endpoint &&
-    serverEnv.storage.bucket &&
-    serverEnv.storage.accessKeyId &&
-    serverEnv.storage.secretAccessKey,
+  serverEnv.storage.publicKey &&
+    serverEnv.storage.privateKey &&
+    serverEnv.storage.urlEndpoint,
 );
 
 export function publicConfigStatus() {
@@ -73,6 +102,7 @@ export function publicConfigStatus() {
     ai: isAiConfigured,
     composio: isComposioConfigured,
     jobs: isJobsConfigured,
+    scheduler: isSchedulerConfigured,
     storage: isStorageConfigured,
     email: Boolean(serverEnv.email.apiUrl && serverEnv.email.apiKey),
   };

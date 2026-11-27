@@ -4,7 +4,6 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import {
   Copy,
-  FlaskConical,
   Loader2,
   Pause,
   Pencil,
@@ -37,7 +36,6 @@ import {
   duplicateRule,
   saveRule,
   setAutomationsPaused,
-  testRuleDraft,
   toggleRule,
   type RuleInput,
 } from "@/app/dashboard/actions/automation";
@@ -131,28 +129,11 @@ export function AutomationClient({
   const [editing, setEditing] = useState<RuleInput | null>(null);
   const [keywordText, setKeywordText] = useState("");
   const [saving, setSaving] = useState(false);
-  const [testOpen, setTestOpen] = useState(false);
-  const [testInput, setTestInput] = useState<RuleInput | null>(null);
-  const [sample, setSample] = useState("");
-  const [testResult, setTestResult] = useState<{
-    matches: boolean;
-    classification: { sentiment: string; category: string; engine: string };
-    humanReview: boolean;
-  } | null>(null);
-  const [testing, setTesting] = useState(false);
 
   const openEditor = (rule?: RuleView) => {
     const input = rule ? toInput(rule) : emptyRule();
     setEditing(input);
     setKeywordText((input.keywords ?? []).join(", "));
-  };
-
-  const openTest = (rule?: RuleView) => {
-    const input = rule ? toInput(rule) : emptyRule();
-    setTestInput(input);
-    setSample("");
-    setTestResult(null);
-    setTestOpen(true);
   };
 
   const update = (patch: Partial<RuleInput>) =>
@@ -192,31 +173,6 @@ export function AutomationClient({
       router.refresh();
     });
 
-  const runTest = async () => {
-    if (!testInput) return;
-    setTesting(true);
-    try {
-      const result = await testRuleDraft({
-        matchType: testInput.matchType,
-        keywords: keywordText.split(",").map((keyword) => keyword.trim()).filter(Boolean),
-        categories: testInput.categories ?? [],
-        platforms: testInput.platforms ?? [],
-        sample,
-      });
-      if (!result.ok) {
-        toast.error(result.message);
-        return;
-      }
-      setTestResult({
-        matches: result.matches,
-        classification: result.classification,
-        humanReview: result.humanReview,
-      });
-    } finally {
-      setTesting(false);
-    }
-  };
-
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -240,9 +196,6 @@ export function AutomationClient({
         >
           {paused ? <Play className="size-3.5" aria-hidden /> : <Pause className="size-3.5" aria-hidden />}
           {paused ? "Resume all" : "Emergency pause"}
-        </Button>
-        <Button type="button" variant="outline" size="lg" onClick={() => openTest()}>
-          <FlaskConical className="size-3.5" aria-hidden /> Test a rule
         </Button>
         <Button type="button" size="lg" className="ml-auto" onClick={() => openEditor()}>
           <Plus className="size-3.5" aria-hidden /> New rule
@@ -347,13 +300,6 @@ export function AutomationClient({
                   </div>
 
                   <div className="mt-2.5 flex items-center gap-1 border-t border-border pt-2">
-                    <button
-                      type="button"
-                      onClick={() => openTest(rule)}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                    >
-                      <FlaskConical className="size-2.5" aria-hidden /> Test
-                    </button>
                     <button
                       type="button"
                       onClick={() => openEditor(rule)}
@@ -708,48 +654,6 @@ export function AutomationClient({
         </DialogContent>
       </Dialog>
 
-      {/* Tester */}
-      <Dialog open={testOpen} onOpenChange={setTestOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Test the rule</DialogTitle>
-            <DialogDescription>
-              Runs the classifier and matching logic against a sample comment. It never touches a
-              provider or sends anything.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3">
-            <Textarea
-              value={sample}
-              onChange={(event) => setSample(event.target.value)}
-              rows={3}
-              placeholder="How much does the studio membership cost?"
-              className="resize-y text-[12.5px]"
-            />
-            <Button type="button" size="sm" onClick={runTest} disabled={testing || !sample.trim()}>
-              {testing && <Loader2 className="size-3 animate-spin" aria-hidden />}
-              Run test
-            </Button>
-            {testResult && (
-              <div className="space-y-2 rounded-lg border border-border p-3 text-[12px]">
-                <p className={testResult.matches ? "font-medium text-[var(--success-ink)]" : "font-medium text-muted-foreground"}>
-                  {testResult.matches ? "Rule matches" : "Rule does not match"}
-                </p>
-                <p className="text-[11.5px] text-muted-foreground">
-                  Sentiment: <strong>{testResult.classification.sentiment}</strong> · category:{" "}
-                  <strong>{testResult.classification.category}</strong> · engine:{" "}
-                  {testResult.classification.engine}
-                </p>
-                {testResult.humanReview && (
-                  <p className="rounded bg-[var(--warn-soft)] px-2 py-1.5 text-[11px] leading-relaxed text-[var(--warn-ink)]">
-                    This comment would be routed to human review regardless of the rule mode.
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

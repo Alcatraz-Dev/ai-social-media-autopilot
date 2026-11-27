@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import { cn } from "cn";
 
@@ -5,17 +6,19 @@ export function BrandMark({ className, size = 28 }: { className?: string; size?:
   return (
     <span
       className={cn(
-        "relative inline-flex items-center justify-center overflow-hidden rounded-[7px] bg-foreground text-background",
+        "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[7px] bg-[#05040d] ring-1 ring-white/15",
         className,
       )}
       style={{ width: size, height: size }}
       aria-hidden
     >
-      <span className="flex items-end gap-[2px]" style={{ height: size * 0.46 }}>
-        <span className="w-[2px] rounded-full bg-current" style={{ height: "45%" }} />
-        <span className="w-[2px] rounded-full bg-current" style={{ height: "100%" }} />
-        <span className="w-[2px] rounded-full bg-current" style={{ height: "68%" }} />
-      </span>
+      <Image
+        src="/logo-mark.png"
+        alt=""
+        width={size}
+        height={size}
+        className="size-full object-cover"
+      />
     </span>
   );
 }
@@ -34,7 +37,7 @@ export function Wordmark({
       <BrandMark />
       {!compact && (
         <span className="flex flex-col leading-none">
-          <span className="text-[15px] font-semibold tracking-[0.12em]">SOCIALIQ</span>
+          <span className="text-[15px] font-semibold tracking-[0.12em]">SchedulAl</span>
           <span className="mt-1 text-[9px] font-medium uppercase tracking-[0.2em] text-muted-foreground">
             Social intelligence
           </span>

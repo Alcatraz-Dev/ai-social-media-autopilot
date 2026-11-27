@@ -37,7 +37,12 @@ export async function POST(request: Request) {
   const key = buildStorageKey(workspace.id, file.name, prepared.mimeType);
   let stored;
   try {
-    stored = await putObject({ key, body: prepared.buffer, contentType: prepared.mimeType });
+    stored = await putObject({
+      key,
+      body: prepared.buffer,
+      contentType: prepared.mimeType,
+      workspaceId: workspace.id,
+    });
   } catch (error) {
     return Response.json(
       {
@@ -57,6 +62,8 @@ export async function POST(request: Request) {
         workspaceId: workspace.id,
         storageKey: stored.key,
         storageDriver: stored.driver,
+        storageFileId: stored.fileId,
+        storageUrl: stored.url,
         filename: file.name.slice(0, 180),
         mimeType: prepared.mimeType,
         kind: prepared.kind,
@@ -66,7 +73,12 @@ export async function POST(request: Request) {
       })
       .returning();
 
-    const url = await signedObjectUrl(asset.storageKey, asset.storageDriver as "s3" | "local");
+    const url = await signedObjectUrl({
+      key: asset.storageKey,
+      driver: asset.storageDriver,
+      url: asset.storageUrl,
+      fileId: asset.storageFileId,
+    });
     return Response.json({
       asset: {
         id: asset.id,
@@ -80,7 +92,12 @@ export async function POST(request: Request) {
       },
     });
   } catch (error) {
-    await deleteObject(stored.key, stored.driver);
+    await deleteObject({
+      key: stored.key,
+      driver: stored.driver,
+      url: stored.url,
+      fileId: stored.fileId,
+    });
     return Response.json(
       { error: error instanceof Error ? error.message : "Could not record the upload." },
       { status: 500 },

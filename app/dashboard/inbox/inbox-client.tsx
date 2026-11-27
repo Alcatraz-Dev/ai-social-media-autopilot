@@ -105,6 +105,20 @@ export function InboxClient({
     });
   }, [comments, filter, platform, query]);
 
+  const stats = useMemo(() => {
+    const byPlatform = new Map<string, number>();
+    let unanswered = 0;
+    let replied = 0;
+    let positive = 0;
+    for (const comment of comments) {
+      byPlatform.set(comment.platform, (byPlatform.get(comment.platform) ?? 0) + 1);
+      if (comment.replyStatus === "none" || comment.replyStatus === "suggested") unanswered += 1;
+      if (comment.replyStatus === "replied") replied += 1;
+      if (comment.sentiment === "positive") positive += 1;
+    }
+    return { total: comments.length, unanswered, replied, positive, byPlatform };
+  }, [comments]);
+
   const selected = comments.find((comment) => comment.id === selectedId) ?? null;
   const spec = selected ? getPlatform(selected.platform) : null;
   const likeSupported = selected && isPlatform(selected.platform) ? canLikeComments(selected.platform) : false;
@@ -172,6 +186,63 @@ export function InboxClient({
 
   return (
     <div>
+      <div className="mb-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          { label: "Conversations", value: stats.total, hint: "Synced from connected accounts" },
+          { label: "Needs a reply", value: stats.unanswered, hint: "Unanswered or waiting on approval" },
+          { label: "Replied", value: stats.replied, hint: "Provider-confirmed replies" },
+          {
+            label: "Positive share",
+            value: stats.total > 0 ? `${Math.round((stats.positive / stats.total) * 100)}%` : "—",
+            hint: `${stats.positive} classified positive`,
+          },
+        ].map((card) => (
+          <div key={card.label} className="surface p-3">
+            <p className="label-caps">{card.label}</p>
+            <p className="numeral mt-1 text-[22px] leading-none">{card.value}</p>
+            <p className="mt-1 truncate text-[10.5px] text-muted-foreground">{card.hint}</p>
+          </div>
+        ))}
+      </div>
+
+      {stats.total > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border bg-card px-3 py-2">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+            By network
+          </span>
+          <div className="flex h-1.5 min-w-[120px] flex-1 overflow-hidden rounded-full bg-muted">
+            {[...stats.byPlatform.entries()]
+              .sort((a, b) => b[1] - a[1])
+              .map(([key, value], index) => (
+                <span
+                  key={key}
+                  style={{
+                    width: `${(value / stats.total) * 100}%`,
+                    background: `var(--chart-${(index % 5) + 1})`,
+                  }}
+                  title={`${getPlatform(key)?.label ?? key}: ${value}`}
+                />
+              ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {[...stats.byPlatform.entries()]
+              .sort((a, b) => b[1] - a[1])
+              .slice(0, 4)
+              .map(([key, value], index) => (
+                <span key={key} className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                  <span
+                    className="size-1.5 rounded-full"
+                    style={{ background: `var(--chart-${(index % 5) + 1})` }}
+                    aria-hidden
+                  />
+                  <PlatformIcon platform={key} size={12} />
+                  {value}
+                </span>
+              ))}
+          </div>
+        </div>
+      )}
+
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1">
           {FILTERS.map((entry) => (

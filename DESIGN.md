@@ -1,12 +1,12 @@
-# SOCIALIQ — Design Authority
+# SchedulAl — Design Authority
 
-This document is the visual and interaction authority for SOCIALIQ. Installed design skills
+This document is the visual and interaction authority for SchedulAl. Installed design skills
 (UI UX Pro Max, Impeccable, Emil Kowalski design engineering, Anthropic frontend design) inform
 craft; where they conflict with this file, this file wins.
 
 ## 1. Visual identity
 
-SOCIALIQ is an **editorial console**: the calm of a well-set publication, the density of a
+SchedulAl is an **editorial console**: the calm of a well-set publication, the density of a
 control room. Not a generic AI dashboard.
 
 - **One accent.** Iris (`oklch(0.52 0.17 285)`) marks focus, active navigation, and AI actions.

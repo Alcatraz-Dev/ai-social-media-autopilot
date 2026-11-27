@@ -20,14 +20,14 @@ const display = Newsreader({
 
 export const metadata: Metadata = {
   title: {
-    default: "SOCIALIQ — the intelligent social workspace",
-    template: "%s · SOCIALIQ",
+    default: "SchedulAl — the intelligent social workspace",
+    template: "%s · SchedulAl",
   },
   description:
     "Create, publish, schedule and automate social media from one intelligent workspace. AI content, live previews, a unified inbox and approval-first automation.",
-  applicationName: "SOCIALIQ",
+  applicationName: "SchedulAl",
   openGraph: {
-    title: "SOCIALIQ",
+    title: "SchedulAl",
     description: "One intelligent workspace to create, publish, manage and automate social media.",
     type: "website",
   },

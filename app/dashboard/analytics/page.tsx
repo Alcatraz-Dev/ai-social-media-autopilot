@@ -167,7 +167,7 @@ export default async function AnalyticsPage() {
             <EmptyState
               icon={BarChart3}
               title="No confirmed publications yet"
-              description="The chart fills in as posts are accepted by their networks. SOCIALIQ does not seed sample data."
+              description="The chart fills in as posts are accepted by their networks. SchedulAl does not seed sample data."
               compact
             />
           ) : (

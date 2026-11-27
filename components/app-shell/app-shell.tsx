@@ -97,11 +97,11 @@ export function AppShell({
         aria-label="Main navigation"
       >
         <div className={cn("flex h-14 items-center border-b border-sidebar-border", collapsed ? "justify-center px-2" : "px-4")}>
-          <Link href="/dashboard" className="flex items-center gap-2.5 overflow-hidden" aria-label="SOCIALIQ home">
+          <Link href="/dashboard" className="flex items-center gap-2.5 overflow-hidden" aria-label="SchedulAl home">
             <BrandMark size={26} />
             {!collapsed && (
               <span className="text-[13.5px] font-semibold tracking-[0.14em] whitespace-nowrap">
-                SOCIALIQ
+                SchedulAl
               </span>
             )}
           </Link>
@@ -196,7 +196,7 @@ export function AppShell({
           <div className="flex h-14 items-center justify-between border-b border-sidebar-border px-4">
             <Link href="/dashboard" className="flex items-center gap-2.5">
               <BrandMark size={26} />
-              <span className="text-[13.5px] font-semibold tracking-[0.14em]">SOCIALIQ</span>
+              <span className="text-[13.5px] font-semibold tracking-[0.14em]">SchedulAl</span>
             </Link>
             <button
               type="button"

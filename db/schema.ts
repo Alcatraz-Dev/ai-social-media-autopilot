@@ -21,7 +21,7 @@ import {
 
 export const user = pgTable("user", {
   id: text("id").primaryKey(),
-  /** The user id from CloudHike Auth. Null until that person signs in here. */
+  /** The Better Auth user id. Null until that person signs in here. */
   authUserId: text("auth_user_id").unique(),
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
@@ -31,6 +31,15 @@ export const user = pgTable("user", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+/* ------------------------------------------------------------------ *
+ * Identity
+ *
+ * Users, sessions and credentials live in Neon Auth's `neon_auth` schema on
+ * this same branch (Managed Better Auth). The app's `user` row stays the owner
+ * of workspaces, posts and connections; `lib/session.ts` maps a Neon Auth
+ * identity onto it by authUserId, or adopts an existing profile by email.
+ * ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ *
  * Tenancy
@@ -218,6 +227,30 @@ export const publicationAttempts = pgTable(
 );
 
 /* ------------------------------------------------------------------ *
+ * AI requests
+ *
+ * The composer hands a request to an Inngest function and polls this row for
+ * the result, so the model call happens inside a run (where gen_ai.* metadata
+ * is attributed) while the UI still gets a synchronous answer.
+ * ------------------------------------------------------------------ */
+
+export const aiRequests = pgTable(
+  "ai_requests",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    status: text("status").default("pending").notNull(), // pending | done | error
+    result: jsonb("result"),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("ai_request_workspace_idx").on(t.workspaceId, t.createdAt)],
+);
+
+/* ------------------------------------------------------------------ *
  * Media
  * ------------------------------------------------------------------ */
 
@@ -229,7 +262,9 @@ export const mediaAssets = pgTable(
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
     storageKey: text("storage_key").notNull(),
-    storageDriver: text("storage_driver").default("local").notNull(), // s3 | local
+    storageDriver: text("storage_driver").default("local").notNull(), // imagekit | local
+    storageFileId: text("storage_file_id"),
+    storageUrl: text("storage_url"),
     filename: text("filename").notNull(),
     mimeType: text("mime_type").notNull(),
     kind: text("kind").notNull(), // image | video

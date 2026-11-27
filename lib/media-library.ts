@@ -44,7 +44,12 @@ export async function listWorkspaceMedia(
       size: asset.size,
       width: asset.width,
       height: asset.height,
-      url: await signedObjectUrl(asset.storageKey, asset.storageDriver as "s3" | "local"),
+      url: await signedObjectUrl({
+        key: asset.storageKey,
+        driver: asset.storageDriver,
+        url: asset.storageUrl,
+        fileId: asset.storageFileId,
+      }),
       createdAt: asset.createdAt.toISOString(),
     })),
   );
@@ -60,6 +65,11 @@ export async function removeMediaAsset(id: string, workspaceId: string) {
   if (!asset) return false;
 
   await db.delete(mediaAssets).where(eq(mediaAssets.id, asset.id));
-  await deleteObject(asset.storageKey, asset.storageDriver as "s3" | "local").catch(() => undefined);
+  await deleteObject({
+    key: asset.storageKey,
+    driver: asset.storageDriver,
+    url: asset.storageUrl,
+    fileId: asset.storageFileId,
+  }).catch(() => undefined);
   return true;
 }

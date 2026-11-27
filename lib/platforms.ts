@@ -173,7 +173,7 @@ export const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
       webhooks: "unsupported",
     },
     actions: {
-      publish: "TIKTOK_CREATE_VIDEO",
+      publish: "TIKTOK_PUBLISH_VIDEO",
       listComments: "TIKTOK_LIST_COMMENTS",
       reply: "TIKTOK_REPLY_TO_COMMENT",
       like: null,
@@ -255,7 +255,7 @@ export const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
       webhooks: "unsupported",
     },
     actions: {
-      publish: "LINKEDIN_CREATE_POST",
+      publish: "LINKEDIN_CREATE_LINKED_IN_POST",
       listComments: "LINKEDIN_LIST_POST_COMMENTS",
       reply: "LINKEDIN_REPLY_TO_COMMENT",
       like: null,
@@ -296,7 +296,7 @@ export const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
       webhooks: "requires-approval",
     },
     actions: {
-      publish: "THREADS_CREATE_POST",
+      publish: "THREADS_CREATE_AND_SHARE_POST",
       listComments: "THREADS_LIST_REPLIES",
       reply: "THREADS_REPLY_TO_POST",
       like: null,

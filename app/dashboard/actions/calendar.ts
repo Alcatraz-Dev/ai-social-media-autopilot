@@ -5,9 +5,9 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { activityLogs, postPlatforms, posts } from "@/db/schema";
 import { requireWorkspace } from "@/lib/session";
+import { inngest } from "@/inngest/client";
 import { dispatchJob } from "@/lib/jobs";
-import { isJobsConfigured } from "@/lib/env";
-import { dispatchDuePublications } from "@/lib/publishing";
+import { isInngestConfigured, isJobsConfigured } from "@/lib/env";
 
 export type MoveResult = { ok: boolean; message: string; warning?: string };
 
@@ -45,10 +45,19 @@ export async function reschedulePost(postId: string, iso: string): Promise<MoveR
     );
 
   let warning: string | undefined;
-  if (!isJobsConfigured) {
-    warning =
-      "Saved, but CloudHike Jobs is not configured — nothing will fire at that time until it is.";
-  } else {
+  if (isInngestConfigured) {
+    try {
+      await inngest.send({
+        name: "socialiq/post.publish",
+        data: { postId: post.id, reason: "scheduled" },
+        ts: when.getTime(),
+      });
+    } catch (error) {
+      warning = `Saved. Inngest could not queue the new time (${
+        error instanceof Error ? error.message : "unknown error"
+      }); the dispatcher will pick it up within a minute.`;
+    }
+  } else if (isJobsConfigured) {
     const dispatch = await dispatchJob({
       kind: "publish_post",
       path: "/api/jobs/publish",
@@ -58,6 +67,9 @@ export async function reschedulePost(postId: string, iso: string): Promise<MoveR
       idempotencyKey: `publish:${post.id}:${when.toISOString()}`,
     });
     if (!dispatch.dispatched) warning = `Saved, but the job was not accepted: ${dispatch.reason}`;
+  } else {
+    warning =
+      "Saved, but no scheduler is configured — add INNGEST_EVENT_KEY and INNGEST_SIGNING_KEY so it fires at that time.";
   }
 
   await db.insert(activityLogs).values({
@@ -73,16 +85,3 @@ export async function reschedulePost(postId: string, iso: string): Promise<MoveR
   return { ok: true, message: `Moved to ${when.toLocaleString()}`, warning };
 }
 
-export async function runQueueNow() {
-  const { workspace } = await requireWorkspace();
-  const result = await dispatchDuePublications(workspace.id);
-  revalidatePath("/dashboard/calendar");
-  revalidatePath("/dashboard");
-  return {
-    ok: true as const,
-    message:
-      result.claimed === 0
-        ? "Nothing was due. Publications are only claimed once their scheduled time passes."
-        : `${result.published} published, ${result.failed} failed out of ${result.claimed} due target(s).`,
-  };
-}

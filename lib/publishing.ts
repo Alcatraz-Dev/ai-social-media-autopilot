@@ -13,7 +13,7 @@ import {
   socialConnections,
 } from "@/db/schema";
 import { getPlatform, type Platform } from "@/lib/platforms";
-import { executeTool, extractProviderId, ComposioError } from "@/lib/composio";
+import { executeTool, extractProviderId, ComposioError, type ToolExecution } from "@/lib/composio";
 import { signedObjectUrl } from "@/lib/storage";
 import { isComposioConfigured } from "@/lib/env";
 
@@ -27,67 +27,257 @@ export interface PublishOutcome {
 
 const PUBLIC_URL_PLATFORMS: Platform[] = ["instagram", "facebook", "tiktok", "youtube", "linkedin", "threads"];
 
-function buildArguments(params: {
-  platform: Platform;
+/** First matching string/number for one of `keys`, anywhere in the payload. */
+function pickString(data: unknown, keys: string[]): string | null {
+  const seen = new Set<unknown>();
+  const stack: unknown[] = [data];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+    const record = current as Record<string, unknown>;
+    for (const key of keys) {
+      const value = record[key];
+      if (typeof value === "string" && value) return value;
+      if (typeof value === "number") return String(value);
+    }
+    for (const value of Object.values(record)) {
+      if (value && typeof value === "object") stack.push(value);
+    }
+  }
+  return null;
+}
+
+async function rememberConnection(
+  connection: typeof socialConnections.$inferSelect,
+  patch: Record<string, unknown>,
+) {
+  await db
+    .update(socialConnections)
+    .set({ metadata: { ...connection.metadata, ...patch }, updatedAt: new Date() })
+    .where(eq(socialConnections.id, connection.id));
+}
+
+/** Instagram needs the IG business account id for every publish call. */
+async function instagramUserId(
+  connection: typeof socialConnections.$inferSelect,
+  userId: string,
+): Promise<string> {
+  const cached = connection.metadata?.igUserId;
+  if (typeof cached === "string" && cached) return cached;
+
+  const result = await executeTool("INSTAGRAM_GET_USER_INFO", {
+    userId,
+    connectedAccountId: connection.composioAccountId,
+    args: {},
+  });
+  if (!result.successful) {
+    throw new Error(result.error ?? "Instagram did not report the connected account.");
+  }
+  const id = pickString(result.data, ["ig_user_id", "user_id", "id"]);
+  if (!id) throw new Error("Instagram did not return an account id.");
+  await rememberConnection(connection, { igUserId: id });
+  return id;
+}
+
+async function instagramContainer(params: {
+  userId: string;
+  connectedAccountId: string | null;
+  igUserId: string;
+  payload: Record<string, unknown>;
+}): Promise<string> {
+  const result = await executeTool("INSTAGRAM_CREATE_MEDIA_CONTAINER", {
+    userId: params.userId,
+    connectedAccountId: params.connectedAccountId,
+    args: { ig_user_id: params.igUserId, ...params.payload },
+  });
+  if (!result.successful) {
+    throw new Error(result.error ?? "Instagram did not create the media container.");
+  }
+  const id = pickString(result.data, ["creation_id", "id"]);
+  if (!id) throw new Error("Instagram did not return a creation id.");
+  return id;
+}
+
+/** Instagram publishing is two steps: build a container, then publish its id. */
+async function publishInstagram(params: {
+  connection: typeof socialConnections.$inferSelect;
+  userId: string;
+  caption: string;
+  media: Array<{ mimeType: string; url: string }>;
+}): Promise<ToolExecution> {
+  const { connection, userId, caption, media } = params;
+  const igUserId = await instagramUserId(connection, userId);
+  const images = media.filter((item) => item.mimeType.startsWith("image/")).slice(0, 10);
+  const video = media.find((item) => item.mimeType.startsWith("video/"));
+  const base = { userId, connectedAccountId: connection.composioAccountId, igUserId };
+
+  let creationId: string;
+  if (video) {
+    creationId = await instagramContainer({
+      ...base,
+      payload: { content_type: "reel", media_type: "REELS", video_url: video.url, caption },
+    });
+  } else if (images.length > 1) {
+    const children: string[] = [];
+    for (const image of images) {
+      children.push(
+        await instagramContainer({
+          ...base,
+          payload: { content_type: "carousel_item", is_carousel_item: true, image_url: image.url },
+        }),
+      );
+    }
+    const carousel = await executeTool("INSTAGRAM_CREATE_CAROUSEL_CONTAINER", {
+      userId,
+      connectedAccountId: connection.composioAccountId,
+      args: { ig_user_id: igUserId, children, caption },
+    });
+    if (!carousel.successful) {
+      throw new Error(carousel.error ?? "Instagram did not create the carousel container.");
+    }
+    const id = pickString(carousel.data, ["creation_id", "id"]);
+    if (!id) throw new Error("Instagram did not return a carousel creation id.");
+    creationId = id;
+  } else if (images[0]) {
+    creationId = await instagramContainer({
+      ...base,
+      payload: { content_type: "photo", image_url: images[0].url, caption },
+    });
+  } else {
+    throw new Error("Instagram needs an image or a video for this post.");
+  }
+
+  return executeTool("INSTAGRAM_CREATE_POST", {
+    userId,
+    connectedAccountId: connection.composioAccountId,
+    args: { ig_user_id: igUserId, creation_id: creationId },
+  });
+}
+
+/** LinkedIn posts require the author URN, which is not on the grant itself. */
+async function linkedinAuthor(
+  connection: typeof socialConnections.$inferSelect,
+  userId: string,
+): Promise<string> {
+  const cached = connection.metadata?.authorUrn;
+  if (typeof cached === "string" && cached) return cached;
+
+  const result = await executeTool("LINKEDIN_GET_MY_INFO", {
+    userId,
+    connectedAccountId: connection.composioAccountId,
+    args: {},
+  });
+  if (!result.successful) {
+    throw new Error(result.error ?? "LinkedIn did not report the connected member.");
+  }
+  const raw = pickString(result.data, ["author", "urn", "sub", "id"]);
+  if (!raw) throw new Error("LinkedIn did not return a member id.");
+  const urn = raw.startsWith("urn:li:") ? raw : `urn:li:person:${raw}`;
+  await rememberConnection(connection, { authorUrn: urn });
+  return urn;
+}
+
+/**
+ * Facebook publishes as a Page, so every post needs a page_id. Composio's
+ * FACEBOOK_CREATE_POST rejects the call without it, so the Page the connected
+ * user administers is resolved once and cached on the connection.
+ */
+async function facebookPageId(
+  connection: typeof socialConnections.$inferSelect,
+  userId: string,
+): Promise<{ pageId: string; pageName: string } | null> {
+  const cachedId = connection.metadata?.pageId;
+  if (typeof cachedId === "string" && cachedId) {
+    const cachedName = connection.metadata?.pageName;
+    return { pageId: cachedId, pageName: typeof cachedName === "string" ? cachedName : "" };
+  }
+
+  const result = await executeTool("FACEBOOK_GET_USER_PAGES", {
+    userId,
+    connectedAccountId: connection.composioAccountId,
+    args: { fields: "id,name" },
+  });
+  if (!result.successful) {
+    throw new Error(result.error ?? "Facebook did not list the Pages this account manages.");
+  }
+
+  const [page] = extractFacebookPages(result.data);
+  if (!page) return null;
+
+  await db
+    .update(socialConnections)
+    .set({
+      metadata: { ...connection.metadata, pageId: page.id, pageName: page.name },
+      displayName: page.name || connection.displayName,
+      updatedAt: new Date(),
+    })
+    .where(eq(socialConnections.id, connection.id));
+
+  return { pageId: page.id, pageName: page.name };
+}
+
+function extractFacebookPages(data: unknown): Array<{ id: string; name: string }> {
+  const collected: unknown[] = [];
+  const collect = (value: unknown) => {
+    if (Array.isArray(value)) collected.push(...value);
+  };
+
+  if (Array.isArray(data)) collect(data);
+  else if (data && typeof data === "object") {
+    const record = data as Record<string, unknown>;
+    collect(record.data);
+    collect(record.pages);
+    collect(record.items);
+    collect(record.result);
+    const nested = record.data;
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+      const inner = nested as Record<string, unknown>;
+      collect(inner.data);
+      collect(inner.pages);
+    }
+  }
+
+  return collected
+    .map((item) => {
+      const record = item as { id?: unknown; name?: unknown } | null;
+      if (!record || record.id === undefined || record.id === null) return null;
+      return { id: String(record.id), name: typeof record.name === "string" ? record.name : "" };
+    })
+    .filter((page): page is { id: string; name: string } => page !== null);
+}
+
+/** The Page post tool changes with the media type. */
+function buildFacebookCall(params: {
+  pageId: string;
   caption: string;
   title: string;
   media: Array<{ mimeType: string; url: string }>;
-}): Record<string, unknown> {
-  const { platform, caption, title, media } = params;
-  const image = media.find((item) => item.mimeType.startsWith("image/"));
-  const video = media.find((item) => item.mimeType.startsWith("video/"));
-  const images = media.filter((item) => item.mimeType.startsWith("image/"));
+}): { tool: string; args: Record<string, unknown> } {
+  const image = params.media.find((item) => item.mimeType.startsWith("image/"));
+  const video = params.media.find((item) => item.mimeType.startsWith("video/"));
 
-  switch (platform) {
-    case "instagram":
-      if (video) {
-        return { caption, video_url: video.url, media_type: "VIDEO" };
-      }
-      if (images.length > 1) {
-        return {
-          caption,
-          media_type: "CAROUSEL",
-          children: images.map((item) => item.url),
-          image_urls: images.map((item) => item.url),
-        };
-      }
-      return { caption, image_url: image?.url, media_type: "IMAGE" };
-    case "facebook":
-      return {
-        message: caption,
-        ...(image ? { url: image.url, image_url: image.url } : {}),
-        ...(video ? { video_url: video.url, media_type: "VIDEO" } : {}),
-      };
-    case "tiktok":
-      return {
-        post_info: { title: caption.slice(0, 2200), privacy_level: "SELF_ONLY" },
-        source_info: { source: "PULL_FROM_URL", video_url: video?.url },
-        video_url: video?.url,
-      };
-    case "youtube":
-      return {
-        title: (title || caption.split("\n")[0] || "Untitled").slice(0, 100),
-        description: caption,
-        video_url: video?.url,
-        privacyStatus: "private",
-        privacy_status: "private",
-      };
-    case "linkedin":
-      return {
-        commentary: caption,
-        visibility: "PUBLIC",
-        ...(image ? { image_url: image.url } : {}),
-        ...(video ? { video_url: video.url } : {}),
-      };
-    case "threads":
-      return {
-        text: caption,
-        ...(image ? { image_url: image.url } : {}),
-        ...(video ? { video_url: video.url } : {}),
-      };
-    default:
-      return { caption };
+  if (video) {
+    return {
+      tool: "FACEBOOK_CREATE_VIDEO_POST",
+      args: {
+        page_id: params.pageId,
+        file_url: video.url,
+        description: params.caption,
+        ...(params.title ? { title: params.title.slice(0, 100) } : {}),
+      },
+    };
   }
+  if (image) {
+    return {
+      tool: "FACEBOOK_CREATE_PHOTO_POST",
+      args: { page_id: params.pageId, url: image.url, message: params.caption },
+    };
+  }
+  return {
+    tool: "FACEBOOK_CREATE_POST",
+    args: { page_id: params.pageId, message: params.caption, published: true },
+  };
 }
 
 async function collectMedia(postId: string) {
@@ -96,6 +286,8 @@ async function collectMedia(postId: string) {
       mimeType: mediaAssets.mimeType,
       storageKey: mediaAssets.storageKey,
       driver: mediaAssets.storageDriver,
+      url: mediaAssets.storageUrl,
+      fileId: mediaAssets.storageFileId,
     })
     .from(postMedia)
     .innerJoin(mediaAssets, eq(postMedia.mediaId, mediaAssets.id))
@@ -105,7 +297,12 @@ async function collectMedia(postId: string) {
   return Promise.all(
     rows.map(async (row) => ({
       mimeType: row.mimeType,
-      url: await signedObjectUrl(row.storageKey, row.driver as "s3" | "local"),
+      url: await signedObjectUrl({
+        key: row.storageKey,
+        driver: row.driver,
+        url: row.url,
+        fileId: row.fileId,
+      }),
     })),
   );
 }
@@ -187,7 +384,7 @@ export async function publishTarget(targetId: string): Promise<PublishOutcome> {
     const needsPublic = media.some((item) => item.url.includes("localhost") || item.url.includes("127.0.0.1"));
     if (needsPublic) {
       return fail(
-        "Media is served from localhost, which the provider cannot fetch. Use CloudHike Storage or a public app URL, then retry.",
+        "Media is served from localhost, which the provider cannot fetch. Configure ImageKit or set a public app URL, then retry.",
       );
     }
   }
@@ -195,20 +392,86 @@ export async function publishTarget(targetId: string): Promise<PublishOutcome> {
     return fail(`${spec.label} requires a media attachment for this post type.`);
   }
 
-  const args = buildArguments({
-    platform: spec.key,
-    caption: target.caption || post.content,
-    title: post.title,
-    media,
-  });
+  const caption = target.caption || post.content;
+  const userId = connection.composioUserId ?? post.authorId;
+  const connectedAccountId = connection.composioAccountId;
+  const image = media.find((item) => item.mimeType.startsWith("image/"));
+  const video = media.find((item) => item.mimeType.startsWith("video/"));
 
-  let result;
+  let result: ToolExecution;
   try {
-    result = await executeTool(spec.actions.publish, {
-      userId: connection.composioUserId ?? post.authorId,
-      connectedAccountId: connection.composioAccountId,
-      args,
-    });
+    switch (spec.key) {
+      case "facebook": {
+        const page = await facebookPageId(connection, userId);
+        if (!page) {
+          return fail(
+            "The connected Facebook account does not administer a Page. Connect an account with a Page admin role, then retry.",
+          );
+        }
+        const call = buildFacebookCall({ pageId: page.pageId, caption, title: post.title, media });
+        result = await executeTool(call.tool, { userId, connectedAccountId, args: call.args });
+        break;
+      }
+      case "instagram": {
+        result = await publishInstagram({ connection, userId, caption, media });
+        break;
+      }
+      case "threads": {
+        result = await executeTool("THREADS_CREATE_AND_SHARE_POST", {
+          userId,
+          connectedAccountId,
+          args: {
+            media_type: video ? "VIDEO" : image ? "IMAGE" : "TEXT",
+            text: caption,
+            user_id: "me",
+            ...(video ? { video_url: video.url } : image ? { image_url: image.url } : {}),
+          },
+        });
+        break;
+      }
+      case "linkedin": {
+        if (media.length > 0) {
+          return fail(
+            "The LinkedIn tool connected to this workspace publishes text only, so the media was not attached. Remove the media to publish text, then retry.",
+          );
+        }
+        const author = await linkedinAuthor(connection, userId);
+        result = await executeTool("LINKEDIN_CREATE_LINKED_IN_POST", {
+          userId,
+          connectedAccountId,
+          args: { author, commentary: caption, visibility: "PUBLIC" },
+        });
+        break;
+      }
+      case "tiktok": {
+        result = {
+          successful: false,
+          data: null,
+          raw: null,
+          error:
+            "TikTok publishing needs an audited Content Posting app and a direct video file upload, which this connection cannot do yet.",
+        };
+        break;
+      }
+      case "youtube": {
+        result = {
+          successful: false,
+          data: null,
+          raw: null,
+          error:
+            "The YouTube upload tool requires a video file it can read; media URLs are not accepted. Upload the file to the provider first.",
+        };
+        break;
+      }
+      default: {
+        result = {
+          successful: false,
+          data: null,
+          raw: null,
+          error: `${spec.label} publishing is not implemented.`,
+        };
+      }
+    }
   } catch (error) {
     const message =
       error instanceof ComposioError
@@ -330,7 +593,11 @@ export async function dispatchDuePublications(workspaceId: string) {
   };
 }
 
-/** Publishes every queued target of a single post. */
+/**
+ * Publishes every queued target of a single post. Scheduled posts are only
+ * sent once their time has arrived, so an Inngest event left behind by a
+ * reschedule cannot publish early. Pass `force` for an explicit retry/replay.
+ */
 /**
  * Drizzle's postgres-js driver returns the row array directly; other drivers
  * wrap rows in `{ rows }`. Reading only one shape makes a successful atomic
@@ -342,18 +609,32 @@ function claimedRows(result: unknown): Array<{ id?: string }> {
   return Array.isArray(rows) ? (rows as Array<{ id?: string }>) : [];
 }
 
-export async function publishQueuedPost(postId: string) {
+export async function publishQueuedPost(postId: string, options?: { force?: boolean }) {
+  const [post] = await db
+    .select({ scheduledAt: posts.scheduledAt })
+    .from(posts)
+    .where(eq(posts.id, postId))
+    .limit(1);
+
+  if (!post) return { published: 0, failed: 0, outcomes: [], skipped: true };
+
+  // Inngest may deliver a scheduled event after the user moved the post later.
+  // Waiting here keeps that stale event a harmless no-op.
+  if (!options?.force && post.scheduledAt && post.scheduledAt.getTime() > Date.now() + 5_000) {
+    return { published: 0, failed: 0, outcomes: [], skipped: true };
+  }
+
   const due = await db
     .select({ id: postPlatforms.id })
     .from(postPlatforms)
-    .where(and(eq(postPlatforms.postId, postId), inArray(postPlatforms.status, ["scheduled", "publishing"])));
+    .where(and(eq(postPlatforms.postId, postId), eq(postPlatforms.status, "scheduled")));
 
   const outcomes: PublishOutcome[] = [];
   for (const target of due) {
     const claimed = await db.execute(sql`
       update ${postPlatforms}
       set status = 'publishing', updated_at = now()
-      where id = ${target.id} and status in ('scheduled', 'publishing')
+      where id = ${target.id} and status = 'scheduled'
       returning id
     `);
     const rows = claimedRows(claimed);
@@ -366,16 +647,33 @@ export async function publishQueuedPost(postId: string) {
     published: outcomes.filter((outcome) => outcome.ok).length,
     failed: outcomes.filter((outcome) => !outcome.ok).length,
     outcomes,
+    skipped: false,
   };
 }
 
-/** Global sweep used by the scheduled dispatcher. */
+/**
+ * Global sweep used by the scheduled dispatcher. Targets left in `publishing`
+ * by a crashed run are recovered after 15 minutes; the atomic claim keeps the
+ * normal path exactly-once.
+ */
 export async function dispatchAllDue(limit = 200) {
+  await db.execute(sql`
+    update ${postPlatforms}
+    set status = 'scheduled', updated_at = now()
+    where status = 'publishing' and updated_at < now() - interval '15 minutes'
+  `);
+
   const due = await db
     .select({ id: postPlatforms.id, postId: postPlatforms.postId })
     .from(postPlatforms)
     .innerJoin(posts, eq(postPlatforms.postId, posts.id))
-    .where(and(eq(postPlatforms.status, "scheduled"), lte(posts.scheduledAt, new Date())))
+    .where(
+      and(
+        eq(postPlatforms.status, "scheduled"),
+        lte(posts.scheduledAt, new Date()),
+        inArray(posts.status, ["scheduled", "partial"]),
+      ),
+    )
     .limit(limit);
 
   const postIds = [...new Set(due.map((row) => row.postId))];
@@ -402,7 +700,7 @@ export async function dispatchAllDue(limit = 200) {
   return { posts: postIds.length, published, failed };
 }
 
-/** Queues a post immediately, then hands execution to CloudHike Jobs. */
+/** Puts a post back in the queue so Inngest can replay it. */
 export async function markPostScheduled(postId: string) {
   await db.update(posts).set({ status: "scheduled", updatedAt: new Date() }).where(eq(posts.id, postId));
   await db

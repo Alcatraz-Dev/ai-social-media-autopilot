@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { and, asc, count, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import {
   ArrowRight,
   CalendarClock,
@@ -19,7 +19,12 @@ import {
   socialConnections,
 } from "@/db/schema";
 import { requireWorkspace } from "@/lib/session";
-import { isAiConfigured, isComposioConfigured, isJobsConfigured, isStorageConfigured } from "@/lib/env";
+import {
+  isAiConfigured,
+  isComposioConfigured,
+  isSchedulerConfigured,
+  isStorageConfigured,
+} from "@/lib/env";
 import { getPlatform } from "@/lib/platforms";
 import { formatDateTime, relativeTime, truncate } from "@/lib/format";
 import { PageHeader, SectionHeading } from "@/components/page-header";
@@ -28,14 +33,34 @@ import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
 import { PlatformIcon } from "@/components/platform-badge";
 import { Button } from "@/components/ui/button";
+import {
+  InboxPulse,
+  PlatformBars,
+  PublishingRhythm,
+  StatusDonut,
+} from "@/components/charts/overview-signal";
+import { PLATFORM_LIST } from "@/lib/platforms";
 
 export const metadata: Metadata = { title: "Overview" };
 export const dynamic = "force-dynamic";
 
 const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
 
 function hoursAgo(hours: number) {
   return new Date(Date.now() - hours * HOUR_MS);
+}
+
+/** Last 14 days of confirmed publications, keyed by day. */
+function buildPublishingRhythm(dailyMap: Map<string, number>) {
+  const now = Date.now();
+  return Array.from({ length: 14 }, (_, index) => {
+    const date = new Date(now - (13 - index) * DAY_MS);
+    return {
+      label: new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(date),
+      value: dailyMap.get(date.toISOString().slice(0, 10)) ?? 0,
+    };
+  });
 }
 
 export default async function OverviewPage() {
@@ -116,13 +141,104 @@ export default async function OverviewPage() {
 
   const checklist = [
     { label: "Connect a social account", done: connections.length > 0, href: "/dashboard/accounts/connect" },
-    { label: "Configure CloudHike AI", done: isAiConfigured, href: "/dashboard/settings" },
-    { label: "Configure Composio", done: isComposioConfigured, href: "/dashboard/settings" },
-    { label: "Configure background jobs", done: isJobsConfigured, href: "/dashboard/settings" },
-    { label: "Configure media storage", done: isStorageConfigured, href: "/dashboard/settings" },
+    { label: "Turn on AI writing", done: isAiConfigured, href: "/dashboard/settings/ai" },
+    { label: "Turn on publishing", done: isComposioConfigured, href: "/dashboard/accounts" },
+    { label: "Turn on background publishing", done: isSchedulerConfigured, href: "/dashboard/settings" },
+    { label: "Turn on media uploads", done: isStorageConfigured, href: "/dashboard/settings" },
     { label: "Create an automation rule", done: Number(ruleRows[0]?.value ?? 0) > 0, href: "/dashboard/automation" },
   ];
   const remaining = checklist.filter((item) => !item.done);
+
+  const since = hoursAgo(24 * 14);
+  const [dailyRows, platformRows, statusRows, sentimentRows, repliedRows, commentTotalRows] =
+    await Promise.all([
+      db
+        .select({
+          day: sql<string>`to_char(date_trunc('day', ${postPlatforms.publishedAt}), 'YYYY-MM-DD')`,
+          value: count(),
+        })
+        .from(postPlatforms)
+        .innerJoin(posts, eq(postPlatforms.postId, posts.id))
+        .where(
+          and(
+            eq(posts.workspaceId, workspace.id),
+            eq(postPlatforms.status, "published"),
+            gte(postPlatforms.publishedAt, since),
+          ),
+        )
+        .groupBy(sql`date_trunc('day', ${postPlatforms.publishedAt})`),
+      db
+        .select({ platform: postPlatforms.platform, status: postPlatforms.status, value: count() })
+        .from(postPlatforms)
+        .innerJoin(posts, eq(postPlatforms.postId, posts.id))
+        .where(
+          and(
+            eq(posts.workspaceId, workspace.id),
+            inArray(postPlatforms.status, ["published", "scheduled"]),
+          ),
+        )
+        .groupBy(postPlatforms.platform, postPlatforms.status),
+      db
+        .select({ status: posts.status, value: count() })
+        .from(posts)
+        .where(eq(posts.workspaceId, workspace.id))
+        .groupBy(posts.status),
+      db
+        .select({ sentiment: comments.sentiment, value: count() })
+        .from(comments)
+        .where(eq(comments.workspaceId, workspace.id))
+        .groupBy(comments.sentiment),
+      db
+        .select({ value: count() })
+        .from(comments)
+        .where(and(eq(comments.workspaceId, workspace.id), eq(comments.replyStatus, "replied"))),
+      db
+        .select({ value: count() })
+        .from(comments)
+        .where(eq(comments.workspaceId, workspace.id)),
+    ]);
+
+  const dailyMap = new Map(dailyRows.map((row) => [row.day, Number(row.value)]));
+  const rhythm = buildPublishingRhythm(dailyMap);
+
+  const platformTotals = new Map<string, { published: number; scheduled: number }>();
+  for (const row of platformRows) {
+    const entry = platformTotals.get(row.platform) ?? { published: 0, scheduled: 0 };
+    if (row.status === "published") entry.published = Number(row.value);
+    if (row.status === "scheduled") entry.scheduled = Number(row.value);
+    platformTotals.set(row.platform, entry);
+  }
+  const platformData = PLATFORM_LIST.map((platform) => ({
+    key: platform.key,
+    label: platform.label.replace(" Pages", ""),
+    ...(platformTotals.get(platform.key) ?? { published: 0, scheduled: 0 }),
+  })).sort((a, b) => b.published + b.scheduled - (a.published + a.scheduled));
+
+  const statusCounts = new Map(statusRows.map((row) => [row.status, Number(row.value)]));
+  const statusTotal = Array.from(statusCounts.values()).reduce((sum, value) => sum + value, 0);
+  const statusData = [
+    { key: "published", label: "Published", value: statusCounts.get("published") ?? 0, color: "var(--chart-1)" },
+    { key: "scheduled", label: "Scheduled", value: statusCounts.get("scheduled") ?? 0, color: "var(--chart-3)" },
+    { key: "draft", label: "Drafts", value: statusCounts.get("draft") ?? 0, color: "var(--chart-5)" },
+    {
+      key: "attention",
+      label: "Failed / partial",
+      value: (statusCounts.get("failed") ?? 0) + (statusCounts.get("partial") ?? 0),
+      color: "var(--danger-ink)",
+    },
+  ];
+
+  const sentimentCounts = new Map(sentimentRows.map((row) => [row.sentiment, Number(row.value)]));
+  const sentimentData = [
+    { key: "positive", label: "Positive", value: sentimentCounts.get("positive") ?? 0, color: "var(--chart-1)" },
+    { key: "neutral", label: "Neutral", value: sentimentCounts.get("neutral") ?? 0, color: "var(--chart-2)" },
+    { key: "question", label: "Questions", value: sentimentCounts.get("question") ?? 0, color: "var(--chart-3)" },
+    { key: "negative", label: "Negative", value: sentimentCounts.get("negative") ?? 0, color: "var(--chart-4)" },
+    { key: "spam", label: "Spam", value: sentimentCounts.get("spam") ?? 0, color: "var(--muted-foreground)" },
+  ];
+  const commentTotal = Number(commentTotalRows[0]?.value ?? 0);
+  const repliedCount = Number(repliedRows[0]?.value ?? 0);
+  const replyRate = commentTotal > 0 ? Math.round((repliedCount / commentTotal) * 100) : 0;
 
   return (
     <div>
@@ -172,6 +288,29 @@ export default async function OverviewPage() {
           value={Number(draftRows[0]?.value ?? 0)}
           hint="Unpublished work in the composer"
         />
+      </div>
+
+      <div className="mt-6">
+        <SectionHeading
+          title="Signals"
+          description="Delivery, pipeline and conversation health — measured, not estimated"
+          actions={
+            <Link href="/dashboard/analytics" className="text-[11.5px] text-muted-foreground hover:text-foreground">
+              Full analytics →
+            </Link>
+          }
+        />
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <PublishingRhythm data={rhythm} />
+          <StatusDonut data={statusData} total={statusTotal} />
+          <PlatformBars data={platformData} />
+          <InboxPulse
+            sentiment={sentimentData}
+            replyRate={replyRate}
+            replied={repliedCount}
+            unanswered={Number(unansweredRows[0]?.value ?? 0)}
+          />
+        </div>
       </div>
 
       <div className="mt-6 grid gap-4 lg:grid-cols-12">

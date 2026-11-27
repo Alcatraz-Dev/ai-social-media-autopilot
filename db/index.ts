@@ -1,23 +1,38 @@
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+import { attachDatabasePool } from "@vercel/functions";
 import * as schema from "@/db/schema";
 
 const databaseUrl = process.env.DATABASE_URL?.trim();
 
 if (!databaseUrl) {
   console.warn(
-    "[socialiq] DATABASE_URL is not set. Database-backed pages will fail until it is configured.",
+    "[SchedulAl] DATABASE_URL is not set. Database-backed pages will fail until it is configured.",
   );
 }
 
-// A placeholder keeps module imports safe during builds; any query will throw a
-// clear connection error instead of crashing the module graph.
-const client = postgres(databaseUrl || "postgresql://placeholder:placeholder@127.0.0.1:1/placeholder", {
-  prepare: false,
+/**
+ * `pg` is what Neon recommends on Vercel: a TCP pool that Fluid compute reuses
+ * across invocations. `attachDatabasePool` lets the runtime drain it when the
+ * instance is frozen. A placeholder keeps module imports safe during builds;
+ * any query throws a clear connection error instead of crashing the graph.
+ */
+const pool = new Pool({
+  connectionString:
+    databaseUrl || "postgresql://placeholder:placeholder@127.0.0.1:1/placeholder",
   max: 5,
-  idle_timeout: 20,
-  connect_timeout: 10,
+  idleTimeoutMillis: 20_000,
+  connectionTimeoutMillis: 10_000,
 });
 
-export const db = drizzle({ client, schema });
+pool.on("error", (error) => {
+  console.error("[SchedulAl] Idle Postgres client error:", error.message);
+});
+
+if (process.env.VERCEL) {
+  attachDatabasePool(pool);
+}
+
+export const db = drizzle({ client: pool, schema });
+export { pool };
 export * from "@/db/schema";

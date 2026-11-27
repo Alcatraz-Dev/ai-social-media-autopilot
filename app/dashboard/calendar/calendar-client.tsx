@@ -23,9 +23,7 @@ import {
   CircleAlert,
   ExternalLink,
   GripVertical,
-  Loader2,
   Pencil,
-  Play,
   RotateCcw,
   Trash2,
 } from "lucide-react";
@@ -38,7 +36,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { ConfirmForm } from "@/components/confirm-form";
 import { getPlatform, PLATFORM_LIST } from "@/lib/platforms";
 import { cancelPost, deletePost, retryPost } from "@/app/dashboard/actions/posts";
-import { reschedulePost, runQueueNow } from "@/app/dashboard/actions/calendar";
+import { reschedulePost } from "@/app/dashboard/actions/calendar";
 
 export interface CalendarTarget {
   id: string;
@@ -60,12 +58,64 @@ export interface CalendarPost {
 
 type View = "month" | "week" | "day";
 
+const STATUS_TONE: Record<
+  string,
+  { border: string; tint: string; dot: string; label: string }
+> = {
+  published: {
+    border: "border-l-[var(--success-ink)]",
+    tint: "bg-[var(--success-soft)] hover:bg-[var(--success-soft)]/80",
+    dot: "bg-[var(--success-ink)]",
+    label: "Published",
+  },
+  scheduled: {
+    border: "border-l-[var(--accent-ink)]",
+    tint: "bg-[var(--accent-soft)] hover:bg-[var(--accent-soft)]/80",
+    dot: "bg-[var(--accent-ink)]",
+    label: "Scheduled",
+  },
+  publishing: {
+    border: "border-l-[var(--chart-3)]",
+    tint: "bg-[var(--warn-soft)] hover:bg-[var(--warn-soft)]/80",
+    dot: "bg-[var(--chart-3)]",
+    label: "Publishing",
+  },
+  partial: {
+    border: "border-l-[var(--warn-ink)]",
+    tint: "bg-[var(--warn-soft)] hover:bg-[var(--warn-soft)]/80",
+    dot: "bg-[var(--warn-ink)]",
+    label: "Partial",
+  },
+  failed: {
+    border: "border-l-[var(--danger-ink)]",
+    tint: "bg-[var(--danger-soft)] hover:bg-[var(--danger-soft)]/80",
+    dot: "bg-[var(--danger-ink)]",
+    label: "Failed",
+  },
+  draft: {
+    border: "border-l-border",
+    tint: "bg-muted/60 hover:bg-muted",
+    dot: "bg-muted-foreground/50",
+    label: "Draft",
+  },
+  cancelled: {
+    border: "border-l-border",
+    tint: "bg-muted/40 hover:bg-muted/60",
+    dot: "bg-muted-foreground/40",
+    label: "Cancelled",
+  },
+};
+
+function toneFor(status: string) {
+  return STATUS_TONE[status] ?? STATUS_TONE.draft;
+}
+
 export function CalendarBoard({
   posts,
-  jobsConfigured,
+  schedulerConfigured,
 }: {
   posts: CalendarPost[];
-  jobsConfigured: boolean;
+  schedulerConfigured: boolean;
 }) {
   const router = useRouter();
   const [view, setView] = useState<View>("month");
@@ -75,7 +125,6 @@ export function CalendarBoard({
   const [selected, setSelected] = useState<CalendarPost | null>(null);
   const [dragging, setDragging] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const [queueMessage, setQueueMessage] = useState<string | null>(null);
 
   const filtered = useMemo(
     () =>
@@ -213,29 +262,31 @@ export function CalendarBoard({
         </div>
       </div>
 
-      <div className="mb-3 flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          onClick={() =>
-            startTransition(async () => {
-              const result = await runQueueNow();
-              setQueueMessage(result.message);
-              toast.success(result.message);
-              router.refresh();
-            })
-          }
-          disabled={pending}
-          className="inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-60"
-        >
-          {pending ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />}
-          Run due queue now
-        </button>
+      <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1.5">
+        <span
+          className={cn(
+            "size-1.5 rounded-full",
+            schedulerConfigured ? "bg-[var(--success-ink)]" : "bg-[var(--warn-ink)]",
+          )}
+          aria-hidden
+        />
         <span className="text-[11px] text-muted-foreground">
-          {jobsConfigured
-            ? "CloudHike Jobs is configured; scheduled work fires without this page open."
-            : "CloudHike Jobs is not configured — the queue only runs when you trigger it."}
+          {schedulerConfigured
+            ? "Automatic publishing is on. Due posts are dispatched by the background scheduler every minute, even when this page is closed."
+            : "Automatic publishing is off. Add INNGEST_EVENT_KEY and INNGEST_SIGNING_KEY to run the queue in the background."}
         </span>
-        {queueMessage && <span className="text-[11px] text-[var(--accent-ink)]">{queueMessage}</span>}
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+          Status
+        </span>
+        {["draft", "scheduled", "publishing", "published", "partial", "failed"].map((status) => (
+          <span key={status} className="flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+            <span className={cn("size-1.5 rounded-full", toneFor(status).dot)} aria-hidden />
+            {toneFor(status).label}
+          </span>
+        ))}
       </div>
 
       {view === "month" && (
@@ -287,18 +338,16 @@ export function CalendarBoard({
                         onDragEnd={() => setDragging(null)}
                         onClick={() => setSelected(post)}
                         className={cn(
-                          "w-full cursor-grab rounded border-l-2 bg-muted/50 px-1.5 py-1 text-left text-[10px] leading-tight transition-colors hover:bg-muted active:cursor-grabbing",
-                          post.status === "published"
-                            ? "border-l-[var(--success-ink)]"
-                            : post.status === "failed"
-                              ? "border-l-[var(--danger-ink)]"
-                              : post.status === "scheduled"
-                                ? "border-l-[var(--accent-ink)]"
-                                : "border-l-border",
+                          "w-full cursor-grab rounded border-l-2 px-1.5 py-1 text-left text-[10px] leading-tight transition-colors active:cursor-grabbing",
+                          toneFor(post.status).border,
+                          toneFor(post.status).tint,
                         )}
-                        title={`${post.title || post.excerpt} · ${post.status}`}
+                        title={`${post.title || post.excerpt} · ${toneFor(post.status).label} · ${post.targets
+                          .map((target) => `${getPlatform(target.platform)?.label ?? target.platform} (${target.status})`)
+                          .join(", ")}`}
                       >
                         <span className="flex items-center gap-1">
+                          <span className={cn("size-1 shrink-0 rounded-full", toneFor(post.status).dot)} aria-hidden />
                           <span className="numeral text-muted-foreground">
                             {post.scheduledAt ? format(new Date(post.scheduledAt), "HH:mm") : "—"}
                           </span>
@@ -306,6 +355,33 @@ export function CalendarBoard({
                             {post.title || post.excerpt || "Untitled"}
                           </span>
                         </span>
+                        {post.targets.length > 0 && (
+                          <span className="mt-1 flex items-center gap-1">
+                            {post.targets.slice(0, 4).map((target) => (
+                              <span key={target.id} className="relative" title={`${getPlatform(target.platform)?.label ?? target.platform} · ${target.status}`}>
+                                <PlatformIcon platform={target.platform} size={13} className="rounded-[3px]" />
+                                <span
+                                  className={cn(
+                                    "absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-card",
+                                    target.status === "published"
+                                      ? "bg-[var(--success-ink)]"
+                                      : target.status === "failed"
+                                        ? "bg-[var(--danger-ink)]"
+                                        : target.status === "scheduled"
+                                          ? "bg-[var(--accent-ink)]"
+                                          : "bg-muted-foreground/50",
+                                  )}
+                                  aria-hidden
+                                />
+                              </span>
+                            ))}
+                            {post.targets.length > 4 && (
+                              <span className="ml-0.5 text-[8.5px] text-muted-foreground">
+                                +{post.targets.length - 4}
+                              </span>
+                            )}
+                          </span>
+                        )}
                       </button>
                     ))}
 
@@ -350,11 +426,17 @@ export function CalendarBoard({
                     onDragStart={() => setDragging(post.id)}
                     onDragEnd={() => setDragging(null)}
                     onClick={() => setSelected(post)}
-                    className="w-full cursor-grab rounded-md border border-border bg-background p-1.5 text-left transition-colors hover:bg-muted active:cursor-grabbing"
+                    className={cn(
+                      "w-full cursor-grab rounded-md border border-l-2 border-border p-1.5 text-left transition-colors active:cursor-grabbing",
+                      toneFor(post.status).border,
+                      toneFor(post.status).tint,
+                    )}
+                    title={`${post.title || post.excerpt} · ${toneFor(post.status).label}`}
                   >
                     <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
                       <GripVertical className="size-2.5" aria-hidden />
                       {post.scheduledAt ? format(new Date(post.scheduledAt), "HH:mm") : "—"}
+                      <span className={cn("ml-auto size-1.5 rounded-full", toneFor(post.status).dot)} aria-hidden />
                     </span>
                     <p className="mt-0.5 line-clamp-2 text-[10.5px] font-medium leading-tight">
                       {post.title || post.excerpt || "Untitled"}
@@ -364,8 +446,8 @@ export function CalendarBoard({
                         <PlatformIcon
                           key={target.id}
                           platform={target.platform}
-                          size={14}
-                          className="ring-2 ring-background"
+                          size={15}
+                          className="ring-2 ring-card"
                         />
                       ))}
                     </div>

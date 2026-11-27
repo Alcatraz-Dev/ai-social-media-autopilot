@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/session";
-import { serverEnv } from "@/lib/env";
+import { isGithubAuthConfigured, isGoogleAuthConfigured } from "@/lib/env";
 import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -21,8 +21,7 @@ export default async function LoginPage({
   return (
     <LoginForm
       next={destination}
-      authUrl={serverEnv.auth.url ?? null}
-      appUrl={serverEnv.appUrl}
+      providers={{ google: isGoogleAuthConfigured, github: isGithubAuthConfigured }}
     />
   );
 }

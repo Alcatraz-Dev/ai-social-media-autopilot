@@ -1,5 +1,6 @@
 import "server-only";
 
+import OpenAI from "openai";
 import { and, eq, gte, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { aiSettings, aiUsage, brandProfiles } from "@/db/schema";
@@ -49,18 +50,11 @@ interface ModelCache {
 const globalForAi = globalThis as unknown as { __socialiqModels?: ModelCache };
 const MODEL_CACHE_MS = 10 * 60 * 1000;
 
-function headers() {
-  return {
-    "content-type": "application/json",
-    authorization: `Bearer ${serverEnv.ai.apiKey}`,
-  };
-}
-
 export async function listAiModels(): Promise<AiModel[]> {
   if (!isAiConfigured) {
     throw new IntegrationNotConfiguredError(
       "ai",
-      "CloudHike AI is not configured. Add AI_BASE_URL and AI_API_KEY.",
+      "AI writing is not configured for this deployment.",
     );
   }
 
@@ -156,7 +150,7 @@ export async function complete(options: CompleteOptions): Promise<CompletionResu
   if (!isAiConfigured) {
     throw new IntegrationNotConfiguredError(
       "ai",
-      "CloudHike AI is not configured. Add AI_BASE_URL and AI_API_KEY in .env, then restart the app.",
+      "AI writing is not configured for this deployment.",
     );
   }
   await assertBudget(options.workspaceId);
@@ -165,45 +159,44 @@ export async function complete(options: CompleteOptions): Promise<CompletionResu
   const maxTokens = Math.min(Math.max(options.maxTokens ?? 700, 64), 2000);
   const temperature = Math.min(Math.max(options.temperature ?? 0.7, 0), 1.2);
 
-  const response = await fetch(`${serverEnv.ai.baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: headers(),
-    signal: AbortSignal.timeout(90_000),
-    body: JSON.stringify({
+  // The OpenAI SDK is used instead of raw fetch so @inngest/otel can instrument
+  // the request and emit gen_ai.* spans (model, tokens) for Inngest's AI Overview.
+  const client = new OpenAI({
+    baseURL: serverEnv.ai.baseUrl,
+    apiKey: serverEnv.ai.apiKey,
+    timeout: 90_000,
+    maxRetries: 1,
+  });
+
+  let completion: OpenAI.Chat.Completions.ChatCompletion;
+  try {
+    completion = await client.chat.completions.create({
       model,
       max_tokens: maxTokens,
       temperature,
-      ...(options.json ? { response_format: { type: "json_object" } } : {}),
+      ...(options.json ? { response_format: { type: "json_object" as const } } : {}),
       messages: [
         { role: "system", content: options.system },
         { role: "user", content: options.prompt },
       ],
-    }),
-  });
-
-  const payload = (await response.json().catch(() => null)) as
-    | {
-        choices?: Array<{ message?: { content?: string } }>;
-        usage?: { prompt_tokens?: number; completion_tokens?: number };
-        error?: { message?: string };
-      }
-    | null;
-
-  if (!response.ok) {
+    });
+  } catch (error) {
+    if (error instanceof OpenAI.APIError) {
+      throw new AiRequestError(error.message, error.status);
+    }
     throw new AiRequestError(
-      payload?.error?.message ?? `AI request failed with status ${response.status}.`,
-      response.status,
+      error instanceof Error ? error.message : "The AI provider request failed.",
     );
   }
 
-  const text = payload?.choices?.[0]?.message?.content?.trim() ?? "";
+  const text = completion.choices?.[0]?.message?.content?.trim() ?? "";
   if (!text) throw new AiRequestError("The AI provider returned an empty response.");
 
   const result: CompletionResult = {
     text,
-    model,
-    promptTokens: payload?.usage?.prompt_tokens ?? 0,
-    completionTokens: payload?.usage?.completion_tokens ?? 0,
+    model: completion.model || model,
+    promptTokens: completion.usage?.prompt_tokens ?? 0,
+    completionTokens: completion.usage?.completion_tokens ?? 0,
   };
 
   if (options.workspaceId) {
@@ -332,6 +325,58 @@ export interface GenerateInput {
   model?: string | null;
   maxTokens?: number;
   temperature?: number;
+}
+
+/** Short internal campaign titles; never published to a network. */
+export async function generateTitles(input: {
+  brief: string;
+  content: string;
+  platform: string;
+  count: number;
+  workspaceId: string;
+  brand: BrandContext;
+  model?: string | null;
+  maxTokens?: number;
+  temperature?: number;
+}): Promise<{ variants: string[]; model: string }> {
+  const count = Math.min(Math.max(input.count, 1), 5);
+  const system = [
+    "You name social posts for an internal editorial calendar.",
+    "Return only titles, one per line, no numbering, no quotes, no trailing period.",
+    "Each title is at most 60 characters, concrete and specific.",
+    "Never fabricate facts that are not in the provided material.",
+  ].join("\n");
+
+  const prompt = [
+    `Platform: ${input.platform}`,
+    input.brand.businessName ? `Business: ${input.brand.businessName}` : "",
+    input.brand.voice ? `Brand voice: ${input.brand.voice}` : "",
+    "",
+    input.content ? `Post draft:\n${input.content}` : "",
+    input.brief ? `What the post is about: ${input.brief}` : "",
+    "",
+    `Return exactly ${count} titles, one per line.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const result = await complete({
+    system,
+    prompt,
+    model: input.model,
+    maxTokens: input.maxTokens ?? 200,
+    temperature: input.temperature ?? 0.7,
+    workspaceId: input.workspaceId,
+    task: "caption",
+  });
+
+  const variants = result.text
+    .split("\n")
+    .map((line) => line.replace(/^\s*\d+[.)]\s*/, "").replace(/^["“”']|["“”']$/g, "").replace(/\.$/, "").trim())
+    .filter((line) => line.length > 0 && line.length <= 90)
+    .slice(0, count);
+
+  return { variants: variants.length > 0 ? variants : [result.text.slice(0, 60)], model: result.model };
 }
 
 export async function generateVariants(

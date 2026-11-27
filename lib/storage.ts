@@ -8,96 +8,98 @@ import { IntegrationNotConfiguredError } from "@/lib/ai";
 
 const LOCAL_ROOT = path.join(process.cwd(), ".data", "uploads");
 
+export type StorageDriver = "imagekit" | "local";
+
+export interface MediaRef {
+  key: string;
+  driver: StorageDriver | string;
+  /** Absolute CDN URL; ImageKit returns one on upload. */
+  url?: string | null;
+  /** Provider file id, needed to delete from ImageKit. */
+  fileId?: string | null;
+}
+
 export interface StoredObject {
   key: string;
-  driver: "s3" | "local";
+  driver: StorageDriver;
+  url: string | null;
+  fileId: string | null;
 }
-
-export type StorageDriver = "s3" | "local";
 
 export function storageDriver(): StorageDriver {
-  return isStorageConfigured ? "s3" : "local";
+  return isStorageConfigured ? "imagekit" : "local";
 }
 
-async function s3Client() {
-  const { S3Client } = await import("@aws-sdk/client-s3");
-  return new S3Client({
-    endpoint: serverEnv.storage.endpoint,
-    region: serverEnv.storage.region ?? "auto",
-    forcePathStyle: true,
-    requestChecksumCalculation: "WHEN_REQUIRED",
-    credentials: {
-      accessKeyId: serverEnv.storage.accessKeyId!,
-      secretAccessKey: serverEnv.storage.secretAccessKey!,
-    },
+async function imageKitClient() {
+  const { default: ImageKit } = await import("imagekit");
+  return new ImageKit({
+    publicKey: serverEnv.storage.publicKey!,
+    privateKey: serverEnv.storage.privateKey!,
+    urlEndpoint: serverEnv.storage.urlEndpoint!,
   });
 }
 
+/**
+ * ImageKit's media library wants a folder per workspace so the dashboard stays
+ * readable and cleanup is scoped.
+ */
 export async function putObject(params: {
   key: string;
   body: Buffer;
   contentType: string;
+  workspaceId?: string;
 }): Promise<StoredObject> {
   if (isStorageConfigured) {
-    const { PutObjectCommand } = await import("@aws-sdk/client-s3");
-    const client = await s3Client();
-    await client.send(
-      new PutObjectCommand({
-        Bucket: serverEnv.storage.bucket!,
-        Key: params.key,
-        Body: params.body,
-        ContentType: params.contentType,
-      }),
-    );
-    return { key: params.key, driver: "s3" };
+    const ik = await imageKitClient();
+    const fileName = path.basename(params.key);
+    const uploaded = await ik.upload({
+      file: params.body,
+      fileName,
+      folder: params.workspaceId ? `/socialiq/${params.workspaceId}` : "/socialiq",
+      useUniqueFileName: true,
+    });
+    return {
+      key: uploaded.filePath ?? params.key,
+      driver: "imagekit",
+      url: uploaded.url ?? null,
+      fileId: uploaded.fileId ?? null,
+    };
   }
 
   const target = path.join(LOCAL_ROOT, params.key);
   await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, params.body);
-  return { key: params.key, driver: "local" };
+  return { key: params.key, driver: "local", url: null, fileId: null };
 }
 
-export async function getObject(key: string): Promise<Buffer> {
-  if (isStorageConfigured) {
-    const { GetObjectCommand } = await import("@aws-sdk/client-s3");
-    const client = await s3Client();
-    const response = await client.send(
-      new GetObjectCommand({ Bucket: serverEnv.storage.bucket!, Key: key }),
-    );
-    const bytes = await response.Body?.transformToByteArray();
-    if (!bytes) throw new Error("Stored object had no body.");
-    return Buffer.from(bytes);
+export async function getObject(ref: MediaRef): Promise<Buffer> {
+  if (ref.driver === "imagekit" && ref.url) {
+    const response = await fetch(ref.url, { cache: "no-store" });
+    if (!response.ok) throw new Error(`ImageKit returned ${response.status} for the asset.`);
+    return Buffer.from(await response.arrayBuffer());
   }
 
+  const key = ref.key;
   if (key.includes("..")) throw new Error("Invalid storage key.");
   return readFile(path.join(LOCAL_ROOT, key));
 }
 
-export async function deleteObject(key: string, driver: StorageDriver): Promise<void> {
-  if (driver === "s3" && isStorageConfigured) {
-    const { DeleteObjectCommand } = await import("@aws-sdk/client-s3");
-    const client = await s3Client();
-    await client.send(new DeleteObjectCommand({ Bucket: serverEnv.storage.bucket!, Key: key }));
+export async function deleteObject(ref: MediaRef): Promise<void> {
+  if (ref.driver === "imagekit" && isStorageConfigured) {
+    if (!ref.fileId) return;
+    const ik = await imageKitClient();
+    await ik.deleteFile(ref.fileId).catch(() => undefined);
     return;
   }
-  if (key.includes("..")) return;
-  await unlink(path.join(LOCAL_ROOT, key)).catch(() => undefined);
+  if (ref.key.includes("..")) return;
+  await unlink(path.join(LOCAL_ROOT, ref.key)).catch(() => undefined);
 }
 
-/** Short-lived signed URL for a stored object. */
-export async function signedObjectUrl(key: string, driver: StorageDriver): Promise<string> {
-  if (driver === "s3" && isStorageConfigured) {
-    const { GetObjectCommand } = await import("@aws-sdk/client-s3");
-    const { getSignedUrl } = await import("@aws-sdk/s3-request-presigner");
-    const client = await s3Client();
-    return getSignedUrl(client, new GetObjectCommand({ Bucket: serverEnv.storage.bucket!, Key: key }), {
-      expiresIn: 60 * 60 * 6,
-    });
-  }
-
-  const token = signMediaKey(key);
-  return `${serverEnv.appUrl}/api/media/object?key=${encodeURIComponent(key)}&token=${token}`;
+/** CDN URL for a stored asset. ImageKit URLs are public and transformable. */
+export function mediaUrl(ref: MediaRef): string {
+  if (ref.driver === "imagekit" && ref.url) return ref.url;
+  const token = signMediaKey(ref.key);
+  return `${serverEnv.appUrl}/api/media/object?key=${encodeURIComponent(ref.key)}&token=${token}`;
 }
 
 export function safeExtension(filename: string, mimeType: string): string {
@@ -132,11 +134,15 @@ export function verifyMediaKey(key: string, token: string): boolean {
   return timingSafeEqual(Buffer.from(expected), Buffer.from(token));
 }
 
+export async function signedObjectUrl(ref: MediaRef): Promise<string> {
+  return mediaUrl(ref);
+}
+
 export function requireStorage(): void {
   if (!isStorageConfigured && serverEnv.isProduction) {
     throw new IntegrationNotConfiguredError(
       "storage",
-      "Media storage is not configured. Add the S3_* variables for CloudHike Storage.",
+      "Media storage is not configured. Add IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY and IMAGEKIT_URL_ENDPOINT.",
     );
   }
 }

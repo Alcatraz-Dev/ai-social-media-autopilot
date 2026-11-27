@@ -1,11 +1,20 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { count, eq } from "drizzle-orm";
-import { ArrowRight, Database, KeyRound, ServerCog, Workflow } from "lucide-react";
+import { and, count, eq, sql } from "drizzle-orm";
+import {
+  ArrowRight,
+  CalendarClock,
+  Database,
+  Image as ImageIcon,
+  Mail,
+  Share2,
+  Sparkles,
+} from "lucide-react";
 import { db } from "@/db";
-import { comments, mediaAssets, posts, socialConnections } from "@/db/schema";
+import { comments, mediaAssets, postPlatforms, posts, socialConnections } from "@/db/schema";
 import { requireWorkspace } from "@/lib/session";
-import { publicConfigStatus, serverEnv } from "@/lib/env";
+import { publicConfigStatus, schedulerProvider } from "@/lib/env";
+import { formatDateTime } from "@/lib/format";
 import { PageHeader, SectionHeading } from "@/components/page-header";
 import { SETTINGS_LINKS } from "@/components/app-shell/nav-config";
 
@@ -16,7 +25,7 @@ export default async function SettingsPage() {
   const { workspace, user } = await requireWorkspace();
   const status = publicConfigStatus();
 
-  const [postRows, connectionRows, mediaRows, commentRows] = await Promise.all([
+  const [postRows, connectionRows, mediaRows, commentRows, scheduledRows] = await Promise.all([
     db.select({ value: count() }).from(posts).where(eq(posts.workspaceId, workspace.id)),
     db
       .select({ value: count() })
@@ -24,56 +33,70 @@ export default async function SettingsPage() {
       .where(eq(socialConnections.workspaceId, workspace.id)),
     db.select({ value: count() }).from(mediaAssets).where(eq(mediaAssets.workspaceId, workspace.id)),
     db.select({ value: count() }).from(comments).where(eq(comments.workspaceId, workspace.id)),
+    db
+      .select({
+        value: count(),
+        next: sql<Date | null>`min(${posts.scheduledAt})`,
+      })
+      .from(postPlatforms)
+      .innerJoin(posts, eq(postPlatforms.postId, posts.id))
+      .where(
+        and(eq(posts.workspaceId, workspace.id), eq(postPlatforms.status, "scheduled")),
+      ),
   ]);
 
-  const integrations = [
-    {
-      key: "database",
-      name: "PostgreSQL · Drizzle",
-      configured: Boolean(serverEnv.databaseUrl),
-      env: "DATABASE_URL",
-      effect: "Accounts, posts, comments, rules and audit logs.",
-      required: true,
-    },
+  const schedulerConfigured = status.scheduler;
+  const schedulerName =
+    schedulerProvider === "inngest"
+      ? "Inngest"
+      : schedulerProvider === "jobs"
+        ? "Legacy Jobs"
+        : "Not configured";
+  const scheduledDeliveries = Number(scheduledRows[0]?.value ?? 0);
+  const nextPublish = scheduledRows[0]?.next ?? null;
+
+  const capabilities = [
     {
       key: "ai",
-      name: "CloudHike AI",
-      configured: status.ai,
-      env: "AI_BASE_URL · AI_API_KEY",
-      effect: "Captions, adaptation, classification and reply drafting.",
-      required: false,
+      name: "AI writing",
+      description: "Captions, rewrites, hashtags and reply drafts.",
+      available: status.ai,
+      icon: Sparkles,
     },
     {
-      key: "composio",
-      name: "Composio",
-      configured: status.composio,
-      env: "COMPOSIO_API_KEY",
-      effect: "OAuth connections, publishing, comment read/reply/like.",
-      required: false,
-    },
-    {
-      key: "jobs",
-      name: "CloudHike Jobs",
-      configured: status.jobs,
-      env: "JOBS_API_URL · JOBS_API_KEY",
-      effect: "Scheduled publishing without an open browser.",
-      required: false,
+      key: "connections",
+      name: "Social connections",
+      description: "Publishing and inbox actions for your connected accounts.",
+      available: status.composio,
+      icon: Share2,
     },
     {
       key: "storage",
-      name: "CloudHike Storage",
-      configured: status.storage,
-      env: "S3_ENDPOINT · S3_REGION · S3_BUCKET · keys",
-      effect: "Private media bucket with presigned access.",
-      required: false,
+      name: "Media storage",
+      description: "Images and videos attached to your posts.",
+      available: status.storage,
+      icon: ImageIcon,
+    },
+    {
+      key: "scheduler",
+      name: "Background publishing",
+      description: "Scheduled posts are dispatched without the app or browser open.",
+      available: status.scheduler,
+      icon: CalendarClock,
     },
     {
       key: "email",
-      name: "Transactional email",
-      configured: status.email,
-      env: "EMAIL_API_URL · EMAIL_API_KEY · EMAIL_FROM",
-      effect: "Password reset delivery. Without it, resets stay in the outbox.",
-      required: false,
+      name: "Email delivery",
+      description: "Password resets and workspace notifications.",
+      available: status.email,
+      icon: Mail,
+    },
+    {
+      key: "database",
+      name: "Workspace data",
+      description: "Posts, comments, rules and activity history.",
+      available: Boolean(status),
+      icon: Database,
     },
   ];
 
@@ -82,66 +105,54 @@ export default async function SettingsPage() {
       <PageHeader
         eyebrow="Workspace"
         title="Settings"
-        description="Your account, the AI's boundaries, and the infrastructure that is actually connected."
+        description="Your account, the AI's boundaries, and what your workspace can do."
       />
 
       <div className="grid gap-4 lg:grid-cols-12">
         <section className="lg:col-span-7">
-          <SectionHeading title="Integration status" description="Read from the running server environment" />
+          <SectionHeading title="What's available" description="Features enabled for this workspace" />
           <ul className="surface divide-y divide-border">
-            {integrations.map((integration) => (
-              <li key={integration.key} className="flex items-start gap-3 p-3">
-                <span
-                  className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md ${
-                    integration.configured
-                      ? "bg-[var(--success-soft)] text-[var(--success-ink)]"
-                      : "bg-[var(--warn-soft)] text-[var(--warn-ink)]"
-                  }`}
-                >
-                  {integration.key === "database" ? (
-                    <Database className="size-3.5" aria-hidden />
-                  ) : integration.key === "jobs" ? (
-                    <Workflow className="size-3.5" aria-hidden />
-                  ) : integration.key === "composio" ? (
-                    <KeyRound className="size-3.5" aria-hidden />
-                  ) : (
-                    <ServerCog className="size-3.5" aria-hidden />
-                  )}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <p className="text-[12.5px] font-medium">{integration.name}</p>
-                    <span
-                      className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide ${
-                        integration.configured
-                          ? "bg-[var(--success-soft)] text-[var(--success-ink)]"
-                          : "bg-[var(--warn-soft)] text-[var(--warn-ink)]"
-                      }`}
-                    >
-                      {integration.configured ? "Connected" : integration.required ? "Missing" : "Not configured"}
-                    </span>
+            {capabilities.map((capability) => {
+              const Icon = capability.icon;
+              return (
+                <li key={capability.key} className="flex items-start gap-3 p-3">
+                  <span
+                    className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md ${
+                      capability.available
+                        ? "bg-[var(--success-soft)] text-[var(--success-ink)]"
+                        : "bg-[var(--warn-soft)] text-[var(--warn-ink)]"
+                    }`}
+                  >
+                    <Icon className="size-3.5" aria-hidden />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-[12.5px] font-medium">{capability.name}</p>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide ${
+                          capability.available
+                            ? "bg-[var(--success-soft)] text-[var(--success-ink)]"
+                            : "bg-[var(--warn-soft)] text-[var(--warn-ink)]"
+                        }`}
+                      >
+                        {capability.available ? "Ready" : "Unavailable"}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
+                      {capability.description}
+                    </p>
                   </div>
-                  <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-                    {integration.effect}
-                  </p>
-                  <p className="mt-1 font-mono text-[10px] text-muted-foreground/80">{integration.env}</p>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
 
-          <div className="mt-3 rounded-lg border border-border bg-card p-3">
-            <p className="label-caps mb-1.5">Background job endpoints</p>
-            <ul className="space-y-1 font-mono text-[10.5px] text-muted-foreground">
-              <li>POST {serverEnv.appUrl}/api/jobs/publish</li>
-              <li>POST {serverEnv.appUrl}/api/jobs/dispatch</li>
-              <li>POST {serverEnv.appUrl}/api/jobs/callback</li>
-            </ul>
-            <p className="mt-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
-              Schedule the dispatcher every five minutes in CloudHike Jobs (or any cron) with the
-              internal bearer token. Requests are signature-verified when they come from CloudHike.
+          {!status.ai && (
+            <p className="mt-3 rounded-lg border border-border bg-card p-3 text-[11px] leading-relaxed text-muted-foreground">
+              AI writing is currently unavailable. Compose manually, or contact your workspace
+              administrator to turn it on.
             </p>
-          </div>
+          )}
         </section>
 
         <aside className="space-y-4 lg:col-span-5">
@@ -165,6 +176,49 @@ export default async function SettingsPage() {
           </div>
 
           <div className="surface p-3">
+            <div className="flex items-center justify-between gap-2">
+              <p className="label-caps">Scheduler</p>
+              <span
+                className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase tracking-wide ${
+                  schedulerConfigured
+                    ? "bg-[var(--success-soft)] text-[var(--success-ink)]"
+                    : "bg-[var(--warn-soft)] text-[var(--warn-ink)]"
+                }`}
+              >
+                {schedulerConfigured ? "Automatic" : "Off"}
+              </span>
+            </div>
+            <p className="mt-1 text-[13px] font-medium">{schedulerName}</p>
+            <p className="mt-0.5 text-[10.5px] leading-relaxed text-muted-foreground">
+              {schedulerConfigured
+                ? "Due posts are dispatched in the background. The calendar shows every provider result."
+                : "Scheduled posts will not fire until Inngest is configured."}
+            </p>
+            <dl className="mt-2 grid grid-cols-2 gap-2 border-t border-border pt-2 text-[11.5px]">
+              <div>
+                <dt className="text-muted-foreground">Queued deliveries</dt>
+                <dd className="numeral text-[14px]">{scheduledDeliveries}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Next publish</dt>
+                <dd className="numeral text-[12px]">{formatDateTime(nextPublish)}</dd>
+              </div>
+            </dl>
+            {!schedulerConfigured && (
+              <p className="mt-2 rounded-md bg-[var(--warn-soft)] px-2 py-1.5 text-[10.5px] leading-relaxed text-[var(--warn-ink)]">
+                Add <code className="font-mono">INNGEST_EVENT_KEY</code> and{" "}
+                <code className="font-mono">INNGEST_SIGNING_KEY</code> to enable automatic publishing.
+              </p>
+            )}
+            <Link
+              href="/dashboard/calendar"
+              className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-ink)] hover:underline"
+            >
+              Open calendar <ArrowRight className="size-3" aria-hidden />
+            </Link>
+          </div>
+
+          <div className="surface p-3">
             <p className="label-caps">Workspace data</p>
             <dl className="mt-2 grid grid-cols-2 gap-2 text-[11.5px]">
               <div>
@@ -185,9 +239,7 @@ export default async function SettingsPage() {
               </div>
             </dl>
             <p className="mt-2 text-[10.5px] leading-relaxed text-muted-foreground">
-              Signed in as {user.email}. Workspace id{" "}
-              <span className="font-mono text-[9.5px]">{workspace.id.slice(0, 8)}…</span>. Tenant
-              ownership is enforced on every query.
+              {workspace.name} · signed in as {user.email}
             </p>
           </div>
         </aside>
