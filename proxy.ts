@@ -16,6 +16,8 @@ export default auth.middleware({
     "/register",
     "/forgot-password",
     "/reset-password",
+    "/privacy",
+    "/terms",
     "/api",
   ],
 });

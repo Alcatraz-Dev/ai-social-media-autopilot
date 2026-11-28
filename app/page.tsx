@@ -422,6 +422,12 @@ export default function LandingPage() {
           Previews are simulated. Metrics are provider-reported or absent — never invented.
         </p>
         <div className="flex gap-4 text-[11.5px] text-muted-foreground">
+          <Link href="/privacy" className="hover:text-foreground">
+            Privacy
+          </Link>
+          <Link href="/terms" className="hover:text-foreground">
+            Terms
+          </Link>
           <Link href="/login" className="hover:text-foreground">
             Sign in
           </Link>
