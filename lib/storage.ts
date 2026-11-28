@@ -95,11 +95,24 @@ export async function deleteObject(ref: MediaRef): Promise<void> {
   await unlink(path.join(LOCAL_ROOT, ref.key)).catch(() => undefined);
 }
 
-/** CDN URL for a stored asset. ImageKit URLs are public and transformable. */
-export function mediaUrl(ref: MediaRef): string {
+/**
+ * Origin-agnostic URL for rendering an asset in the app. Local storage is served
+ * by this deployment, so a relative path works on whatever host the page is
+ * actually open on (localhost, a preview URL, or the pinned APP_URL).
+ */
+export function displayMediaUrl(ref: MediaRef): string {
   if (ref.driver === "imagekit" && ref.url) return ref.url;
   const token = signMediaKey(ref.key);
-  return `${serverEnv.appUrl}/api/media/object?key=${encodeURIComponent(ref.key)}&token=${token}`;
+  return `/api/media/object?key=${encodeURIComponent(ref.key)}&token=${token}`;
+}
+
+/**
+ * Absolute CDN URL for a stored asset. Publishing APIs fetch media themselves,
+ * so anything sent to a network must be absolute.
+ */
+export function mediaUrl(ref: MediaRef): string {
+  if (ref.driver === "imagekit" && ref.url) return ref.url;
+  return `${serverEnv.appUrl}${displayMediaUrl(ref)}`;
 }
 
 export function safeExtension(filename: string, mimeType: string): string {

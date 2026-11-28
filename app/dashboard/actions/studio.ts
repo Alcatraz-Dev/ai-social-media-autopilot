@@ -5,7 +5,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { mediaAssets, studioProjects } from "@/db/schema";
-import { mediaUrl } from "@/lib/storage";
+import { displayMediaUrl } from "@/lib/storage";
 import { requireWorkspace } from "@/lib/session";
 import { isAiConfigured } from "@/lib/env";
 import { loadBrand, resolveModel } from "@/lib/ai";
@@ -116,6 +116,7 @@ export async function listStudioProjects(kind: "image" | "video") {
       exportDriver: mediaAssets.storageDriver,
       exportUrl: mediaAssets.storageUrl,
       exportFileId: mediaAssets.storageFileId,
+      exportKind: mediaAssets.kind,
     })
     .from(studioProjects)
     .leftJoin(mediaAssets, eq(studioProjects.lastExportId, mediaAssets.id))
@@ -130,16 +131,17 @@ export async function listStudioProjects(kind: "image" | "video") {
     source: row.source,
     updatedAt: row.updatedAt.toISOString(),
     document: row.document,
-    // A real frame from the last completed render, so the grid shows the work
-    // rather than a generic icon. Null until the first export exists.
-    thumbnailUrl: row.exportKey
-      ? mediaUrl({
+    // The last completed render: an image for graphics, the MP4 itself for
+    // video (the grid previews it on hover). Null until the first export.
+    previewUrl: row.exportKey
+      ? displayMediaUrl({
           key: row.exportKey,
           driver: row.exportDriver ?? "local",
           url: row.exportUrl,
           fileId: row.exportFileId,
         })
       : null,
+    previewKind: row.exportKey ? (row.exportKind ?? null) : null,
   }));
 }
 

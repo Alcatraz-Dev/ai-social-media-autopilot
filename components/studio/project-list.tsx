@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -37,7 +37,104 @@ export interface StudioProjectRow {
   source: string;
   updatedAt: string;
   document: Record<string, unknown>;
-  thumbnailUrl: string | null;
+  /** Last completed render: image URL, or the MP4 for a video project. */
+  previewUrl: string | null;
+  previewKind: string | null;
+}
+
+/**
+ * Hover preview for video projects. The MP4 is only requested once a pointer
+ * actually enters the card, so a grid of 24 projects does not download 24
+ * videos; after that the element keeps its source and just plays / pauses.
+ */
+function ProjectVideoPreview({ url }: { url: string }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const hovering = useRef(false);
+  const [armed, setArmed] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  // The source is attached on the first hover, so playback has to wait for the
+  // commit: calling play() on a src-less element is a rejected promise.
+  useEffect(() => {
+    if (!armed || !hovering.current) return;
+    void videoRef.current?.play().catch(() => undefined);
+  }, [armed]);
+
+  const start = () => {
+    if (failed) return;
+    hovering.current = true;
+    setArmed(true);
+    const video = videoRef.current;
+    if (!video || !video.getAttribute("src")) return;
+    try {
+      video.currentTime = 0;
+    } catch {
+      // Seeking before metadata is a no-op; playback still starts at 0.
+    }
+    void video.play().catch(() => undefined);
+  };
+
+  const stop = () => {
+    hovering.current = false;
+    videoRef.current?.pause();
+  };
+
+  return (
+    <div
+      className="absolute inset-0"
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") start();
+      }}
+      onPointerLeave={stop}
+    >
+      <video
+        ref={videoRef}
+        src={armed ? url : undefined}
+        muted
+        loop
+        playsInline
+        preload="none"
+        tabIndex={-1}
+        aria-hidden
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onCanPlay={() => {
+          if (hovering.current) void videoRef.current?.play().catch(() => undefined);
+        }}
+        onError={() => {
+          setFailed(true);
+          setArmed(false);
+        }}
+        className="pointer-events-none size-full object-cover"
+      />
+
+      {!armed && !failed && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+          <Film className="size-5" aria-hidden />
+          <span className="text-[10px] uppercase tracking-[0.12em]">
+            <span className="hidden [@media(hover:hover)]:inline">Hover to preview</span>
+            <span className="inline [@media(hover:hover)]:hidden">Tap to open</span>
+          </span>
+        </div>
+      )}
+
+      {armed && !playing && !failed && (
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center">
+          <span className="flex size-9 items-center justify-center rounded-full border border-border bg-background/85 text-foreground shadow-sm backdrop-blur">
+            <Play className="size-3.5 fill-current" aria-hidden />
+          </span>
+        </span>
+      )}
+
+      {failed && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+          <Film className="size-5" aria-hidden />
+          <span className="text-[10px] uppercase tracking-[0.12em]">Preview unavailable</span>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function details(project: StudioProjectRow) {
@@ -194,16 +291,15 @@ export function ProjectList({
               >
                 <Link href={href} className="block outline-none">
                   <div className="relative aspect-[16/10] overflow-hidden border-b border-border bg-muted/40">
-                    {project.thumbnailUrl ? (
+                    {project.previewUrl && project.previewKind === "video" ? (
+                      <ProjectVideoPreview url={project.previewUrl} />
+                    ) : project.previewUrl ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
-                        src={project.thumbnailUrl}
+                        src={project.previewUrl}
                         alt=""
                         loading="lazy"
-                        className={cn(
-                          "size-full transition-transform duration-200 motion-reduce:transition-none group-hover:scale-[1.015]",
-                          project.kind === "video" ? "object-cover" : "object-contain p-2",
-                        )}
+                        className="size-full object-contain p-2 transition-transform duration-200 motion-reduce:transition-none group-hover:scale-[1.015]"
                       />
                     ) : (
                       <div className="flex size-full flex-col items-center justify-center gap-2 text-muted-foreground">
