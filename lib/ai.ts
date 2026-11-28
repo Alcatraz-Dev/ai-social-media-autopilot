@@ -40,7 +40,9 @@ export type AiTask =
   | "translate"
   | "adapt"
   | "reply"
-  | "classify";
+  | "classify"
+  | "video-plan"
+  | "ad-concept";
 
 interface ModelCache {
   at: number;
@@ -311,6 +313,10 @@ const TASK_INSTRUCTIONS: Record<Exclude<AiTask, "classify">, string> = {
     "Adapt the content natively for the target platform: its length, formatting, hook style and call to action.",
   reply:
     "Write a reply to a social media comment in the brand voice. Be warm, specific and short. Never invent prices, stock, shipping times or policies: if the answer is not in the business facts, ask the person to contact the business directly.",
+  "video-plan":
+    "Plan a video edit as structured operations. Never claim to edit footage directly; only propose overlays, trimming and aspect changes the editor supports.",
+  "ad-concept":
+    "Write advertising concepts and on-screen beats grounded only in the supplied product facts. No invented statistics, guarantees or reviews.",
 };
 
 export interface GenerateInput {

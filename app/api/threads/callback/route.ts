@@ -8,6 +8,7 @@ import { PLATFORM_SPECS } from "@/lib/platforms";
 import {
   THREADS_STATE_COOKIE,
   ThreadsApiError,
+  classifyThreadsError,
   exchangeThreadsCode,
   exchangeThreadsLongLived,
   fetchThreadsProfile,
@@ -86,7 +87,12 @@ export async function GET(request: Request) {
   } catch (error) {
     const message = error instanceof ThreadsApiError ? error.message : "The token exchange failed.";
     console.warn("[socialiq] Threads connect failed:", message);
-    return setupError(`threads_exchange_failed: ${message}`.slice(0, 400));
+    const kind = classifyThreadsError(message);
+    if (kind === "permission" || kind === "review") return setupError("threads_permission");
+    if (kind === "expired") return setupError("threads_code");
+    if (kind === "rate") return setupError("threads_rate");
+    // Unknown provider failure: keep a short detail so it can be diagnosed.
+    return setupError(`threads_exchange_failed: ${message}`.slice(0, 300));
   }
 
   if (!profile.id) return setupError("threads_profile");

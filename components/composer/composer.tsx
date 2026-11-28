@@ -300,7 +300,7 @@ export function Composer({
     setResult(null);
     try {
       const response = await savePost({
-        postId: initial?.id,
+        postId: initial?.id || undefined,
         title,
         content,
         captions,

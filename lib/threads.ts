@@ -36,6 +36,24 @@ export class ThreadsApiError extends Error {
   }
 }
 
+/**
+ * Meta rejects a token exchange for reasons the user can actually act on. They
+ * are separated so the connect screen can explain the fix instead of printing
+ * the provider's sentence verbatim.
+ */
+export type ThreadsErrorKind = "permission" | "review" | "expired" | "rate" | "other";
+
+export function classifyThreadsError(message: string): ThreadsErrorKind {
+  const text = message.toLowerCase();
+  if (/threads_basic|threads_content_publish|permission|scope|not authorized/.test(text)) {
+    return "permission";
+  }
+  if (/app review|submit for review|development mode|not available/.test(text)) return "review";
+  if (/expired|invalid.*code|already.*used|code.*used/.test(text)) return "expired";
+  if (/rate limit|too many/.test(text)) return "rate";
+  return "other";
+}
+
 export function threadsCredentials(): ThreadsCredentials | null {
   const clientId = process.env.THREADS_CLIENT_ID?.trim();
   const clientSecret = process.env.THREADS_CLIENT_SECRET?.trim();

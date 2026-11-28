@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowLeft, Check, ExternalLink, KeyRound } from "lucide-react";
+import { ArrowLeft, Check, ExternalLink, KeyRound, ShieldAlert } from "lucide-react";
 import {
   COMPOSIO_NEEDS_OWN_OAUTH,
   PLATFORM_LIST,
@@ -42,6 +42,12 @@ const ERROR_COPY: Record<string, string> = {
     "That Threads authorization did not come from this app (the signed state was missing or expired). Press Connect again.",
   threads_denied: "Threads authorization was cancelled before the permissions were granted.",
   threads_profile: "Threads authorized the app but did not return a profile id. Try again.",
+  threads_permission:
+    "Meta refused the token exchange: this account is not allowed to grant threads_basic. The fix is in the Meta app, not here — see the steps below.",
+  threads_code:
+    "That Threads authorization code was already used or has expired (codes are single use and short lived). Press Connect again.",
+  threads_rate:
+    "Threads rate-limited the token exchange. Wait a few minutes, then press Connect again.",
   no_auth_config:
     "Composio has no auth config for this toolkit in the project the app's COMPOSIO_API_KEY belongs to, and no app credentials were found to create one. Either add THREADS_CLIENT_ID/THREADS_CLIENT_SECRET (or TIKTOK_*) to the environment, or create the auth config in that same Composio project (Auth configs → new → OAuth2 with your own credentials), then press Connect.",
   link_failed: "Composio could not create the authorization link. Check the project API key and toolkit status.",
@@ -77,9 +83,13 @@ const SETUP_GUIDES: Record<
       <>Allow-list the Threads callback URI below in the Meta app, then set{" "}
         <code className="font-mono text-[11px]">THREADS_CLIENT_ID</code> and{" "}
         <code className="font-mono text-[11px]">THREADS_CLIENT_SECRET</code> in the environment.</>,
+      <>Add each Threads account as a{" "}
+        <strong className="font-medium text-foreground">Tester</strong> under App roles → Roles, and have
+        it accept the invite. Until App Review grants <code className="font-mono text-[11px]">threads_basic</code>,
+        only testers can authorize the app.</>,
     ],
     caveat:
-      "SchedulAl runs this OAuth flow itself and keeps the token encrypted, so Threads does not need a Composio auth config. While the Meta app is in development mode, only accounts added as testers can authorize it.",
+      "SchedulAl runs this OAuth flow itself and keeps the token encrypted, so Threads does not need a Composio auth config. Meta answers a non-tester with \"this action requires the threads_basic permission\" — that is an app-role problem, not a broken button.",
   },
 };
 
@@ -141,6 +151,96 @@ function SetupCard({ platform }: { platform: "tiktok" | "threads" }) {
   );
 }
 
+/**
+ * Meta's "this action requires the threads_basic permission" means the app has
+ * not been granted that permission for this account. Nothing in the request can
+ * change that, so the screen says where the switch actually lives.
+ */
+function ThreadsPermissionHelp({ appId }: { appId?: string }) {
+  const steps = [
+    <>
+      Open the Meta app → <strong className="font-medium text-foreground">App roles → Roles</strong> and add
+      the Threads account you are connecting as a{" "}
+      <strong className="font-medium text-foreground">Tester</strong> (Admin and Developer also work).
+    </>,
+    <>
+      Sign in to Threads as that account and accept the invitation at{" "}
+      <a
+        href="https://developers.facebook.com/requests/"
+        target="_blank"
+        rel="noreferrer"
+        className="font-medium underline underline-offset-2"
+      >
+        developers.facebook.com/requests
+      </a>{" "}
+      (or from the notification in the Threads app).
+    </>,
+    <>
+      In the app&apos;s <strong className="font-medium text-foreground">Threads API</strong> use case, make sure{" "}
+      <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10.5px]">threads_basic</code> is added — and{" "}
+      <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10.5px]">threads_content_publish</code> if
+      you want publishing.
+    </>,
+    <>
+      Press Connect again. Accounts that are not testers need{" "}
+      <strong className="font-medium text-foreground">App Review</strong> for those permissions before they
+      can authorize the app.
+    </>,
+  ];
+
+  return (
+    <section className="mb-5 overflow-hidden rounded-xl border border-[var(--danger-ink)]/25 bg-card">
+      <div className="flex items-start gap-3 bg-[var(--danger-soft)] px-4 py-3">
+        <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-card/70 text-[var(--danger-ink)]">
+          <ShieldAlert className="size-4" aria-hidden />
+        </span>
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium text-[var(--danger-ink)]">
+            Meta blocked the token exchange: threads_basic is not granted to this account
+          </p>
+          <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--danger-ink)]/85">
+            Your credentials and redirect URI are fine — the app is simply not allowed to grant that
+            permission yet. This is a Meta app setting; retrying without changing it will fail the same way.
+          </p>
+        </div>
+      </div>
+      <ol className="space-y-2.5 px-4 py-3.5">
+        {steps.map((step, index) => (
+          <li key={index} className="flex gap-2.5 text-[12px] leading-relaxed text-muted-foreground">
+            <span className="mt-[1px] flex size-4 shrink-0 items-center justify-center rounded-full border border-border text-[10px] font-medium text-foreground">
+              {index + 1}
+            </span>
+            <span>{step}</span>
+          </li>
+        ))}
+      </ol>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border px-4 py-2.5 text-[11.5px]">
+        <a
+          href={
+            appId
+              ? `https://developers.facebook.com/apps/${encodeURIComponent(appId)}/roles/roles/`
+              : "https://developers.facebook.com/apps/"
+          }
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 font-medium underline underline-offset-2"
+        >
+          {appId ? "Open this app's roles" : "Meta app dashboard"}{" "}
+          <ExternalLink className="size-3" aria-hidden />
+        </a>
+        <a
+          href="https://developers.facebook.com/docs/threads/get-started"
+          target="_blank"
+          rel="noreferrer"
+          className="inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+        >
+          Threads API get started <ExternalLink className="size-3" aria-hidden />
+        </a>
+      </div>
+    </section>
+  );
+}
+
 export default async function ConnectPage({
   searchParams,
 }: {
@@ -183,10 +283,14 @@ export default async function ConnectPage({
         description="Connecting always runs the network's own OAuth flow. The requirements below are the ones that actually gate publishing and comment access — not marketing copy."
       />
 
-      {params.error && (
-        <div className="mb-5 rounded-lg border border-[var(--danger-ink)]/20 bg-[var(--danger-soft)] px-4 py-3 text-[12.5px] text-[var(--danger-ink)]">
-          {ERROR_COPY[params.error] ?? decodeURIComponent(params.error)}
-        </div>
+      {params.error === "threads_permission" ? (
+        <ThreadsPermissionHelp appId={threadsCredentials()?.clientId} />
+      ) : (
+        params.error && (
+          <div className="mb-5 rounded-lg border border-[var(--danger-ink)]/20 bg-[var(--danger-soft)] px-4 py-3 text-[12.5px] text-[var(--danger-ink)]">
+            {ERROR_COPY[params.error] ?? decodeURIComponent(params.error)}
+          </div>
+        )
       )}
 
       {configLookupFailed && (

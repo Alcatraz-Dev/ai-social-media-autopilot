@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { and, desc, eq, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { postMedia, postPlatforms, posts, socialConnections } from "@/db/schema";
+import { mediaAssets, postMedia, postPlatforms, posts, socialConnections } from "@/db/schema";
 import { requireWorkspace } from "@/lib/session";
 import { listWorkspaceMedia } from "@/lib/media-library";
 import { isSchedulerConfigured } from "@/lib/env";
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function PublisherPage({
   searchParams,
 }: {
-  searchParams: Promise<{ post?: string; platform?: string }>;
+  searchParams: Promise<{ post?: string; platform?: string; media?: string }>;
 }) {
   const { workspace } = await requireWorkspace();
   const params = await searchParams;
@@ -70,6 +70,26 @@ export default async function PublisherPage({
     }
   }
 
+  // A studio export links here with ?media=<id> so the composer opens with the
+  // rendered asset already attached to a new post.
+  if (!initial && params.media) {
+    const [asset] = await db
+      .select({ id: mediaAssets.id })
+      .from(mediaAssets)
+      .where(and(eq(mediaAssets.id, params.media), eq(mediaAssets.workspaceId, workspace.id)))
+      .limit(1);
+    if (asset) {
+      initial = {
+        id: "",
+        title: "",
+        content: "",
+        scheduledAt: null,
+        targets: [],
+        mediaIds: [asset.id],
+      };
+    }
+  }
+
   const activeConnections = connections.filter((connection) => connection.status === "active").length;
   const steps = [
     {
@@ -104,7 +124,7 @@ export default async function PublisherPage({
     <div>
       <PageHeader
         eyebrow="Create"
-        title={initial ? "Edit post" : "Publisher"}
+        title={initial?.id ? "Edit post" : "Publisher"}
         description="One caption, per-network overrides, and a preview that respects each network's real limits before anything is sent."
       />
       <ol className="mb-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">

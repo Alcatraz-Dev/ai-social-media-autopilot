@@ -304,6 +304,40 @@ export const postMedia = pgTable(
 );
 
 /* ------------------------------------------------------------------ *
+ * Creative studio
+ *
+ * A project is the editable document behind the video editor, the image
+ * editor or the ad creator. The `document` column holds the composition
+ * (see lib/studio/types.ts); exports become ordinary media_assets so the
+ * existing composer and publishing pipeline can send them out unchanged.
+ * ------------------------------------------------------------------ */
+
+export const studioProjects = pgTable(
+  "studio_projects",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    authorId: text("author_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(), // image | video
+    name: text("name").default("Untitled").notNull(),
+    /** Source of the project: studio | ad-creator | template */
+    source: text("source").default("studio").notNull(),
+    document: jsonb("document").$type<Record<string, unknown>>().notNull(),
+    /** Last successful export, linked as a normal library asset. */
+    lastExportId: uuid("last_export_id").references(() => mediaAssets.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("studio_workspace_idx").on(t.workspaceId, t.updatedAt)],
+);
+
+/* ------------------------------------------------------------------ *
  * Inbox
  * ------------------------------------------------------------------ */
 
@@ -544,3 +578,4 @@ export type Comment = typeof comments.$inferSelect;
 export type AutomationRule = typeof automationRules.$inferSelect;
 export type BrandProfile = typeof brandProfiles.$inferSelect;
 export type AiSettings = typeof aiSettings.$inferSelect;
+export type StudioProject = typeof studioProjects.$inferSelect;
