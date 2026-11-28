@@ -6,6 +6,7 @@ export const PLATFORMS = [
   "youtube",
   "linkedin",
   "threads",
+  "whatsapp",
 ] as const;
 
 export type Platform = (typeof PLATFORMS)[number];
@@ -308,14 +309,56 @@ export const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
     ],
     preview: { kind: "thread", truncateAt: 500, showHandle: true },
   },
+  whatsapp: {
+    key: "whatsapp",
+    label: "WhatsApp",
+    organization: "Meta",
+    logo: "/platforms/whatsapp.svg",
+    accent: "#25d366",
+    tagline: "Business messages and media to customers",
+    accountRequirements: [
+      "WhatsApp Business Account (WABA) with a verified display name",
+      "A number registered to the Cloud API, identified by its phone_number_id",
+      "Recipients who opted in; outbound templates approved by Meta",
+    ],
+    limits: {
+      caption: 4096,
+      hashtags: 0,
+      maxImages: 1,
+      maxVideoSeconds: 90,
+      aspectRatios: ["1:1", "4:5", "16:9"],
+      imageTypes: ["image/jpeg", "image/png"],
+      videoTypes: ["video/mp4", "video/3gpp"],
+    },
+    capabilities: {
+      publish: "requires-approval",
+      readComments: "requires-approval",
+      reply: "requires-approval",
+      like: "unsupported",
+      webhooks: "requires-approval",
+    },
+    actions: {
+      publish: "WHATSAPP_SEND_MEDIA",
+      listComments: "WHATSAPP_GET_MESSAGE_HISTORY",
+      reply: "WHATSAPP_SEND_MESSAGE",
+      like: null,
+    },
+    notes: [
+      "WhatsApp has no feed: each publish is a Cloud API message, so save a recipient number and the sender phone_number_id on the WhatsApp card in Accounts and the post is sent there.",
+      "Outside the 24-hour customer service window, outbound text must use a template Meta has already approved — set the template name and language on the same card.",
+      "One media file per message, captions capped at 1024 characters, and hashtags are not a WhatsApp convention.",
+    ],
+    preview: { kind: "document", truncateAt: 1024, showHandle: true },
+  },
 };
 
 export const PLATFORM_LIST: PlatformSpec[] = PLATFORMS.map((key) => PLATFORM_SPECS[key]);
 
 /**
- * Composio has no managed OAuth credentials for these toolkits, so connecting
- * them needs an OAuth app you own (client id + secret) configured in Composio.
- * Verified against the project's Composio workspace; recheck if that changes.
+ * Composio has no managed OAuth app for these toolkits (their
+ * `composio_managed_auth_schemes` is empty), so connecting them needs an OAuth
+ * app you own, turned into a custom auth config from its client id and secret.
+ * Read from the project's Composio workspace; recheck if Composio adds apps.
  */
 export const COMPOSIO_NEEDS_OWN_OAUTH: Platform[] = ["tiktok", "threads"];
 
@@ -333,7 +376,7 @@ export function capabilityLabel(state: CapabilityState): string {
     case "supported":
       return "Supported";
     case "requires-approval":
-      return "Provider approval needed";
+      return "Needs approval";
     default:
       return "Not available";
   }

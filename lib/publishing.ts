@@ -25,7 +25,15 @@ export interface PublishOutcome {
   error?: string;
 }
 
-const PUBLIC_URL_PLATFORMS: Platform[] = ["instagram", "facebook", "tiktok", "youtube", "linkedin", "threads"];
+const PUBLIC_URL_PLATFORMS: Platform[] = [
+  "instagram",
+  "facebook",
+  "tiktok",
+  "youtube",
+  "linkedin",
+  "threads",
+  "whatsapp",
+];
 
 /** First matching string/number for one of `keys`, anywhere in the payload. */
 function pickString(data: unknown, keys: string[]): string | null {
@@ -153,6 +161,57 @@ async function publishInstagram(params: {
     connectedAccountId: connection.composioAccountId,
     args: { ig_user_id: igUserId, creation_id: creationId },
   });
+}
+
+/** First object carrying a Cloud API phone number; its id is the phone_number_id. */
+function findPhoneNumberId(data: unknown): string | null {
+  const seen = new Set<unknown>();
+  const stack: unknown[] = [data];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+    const record = current as Record<string, unknown>;
+    if (
+      typeof record.id === "string" &&
+      (typeof record.display_phone_number === "string" || typeof record.verified_name === "string")
+    ) {
+      return record.id;
+    }
+    for (const value of Object.values(record)) {
+      if (value && typeof value === "object") stack.push(value);
+    }
+  }
+  return null;
+}
+
+/**
+ * WhatsApp sends need the Meta phone_number_id. It can be saved on the account
+ * card; otherwise it is discovered from the business account once and cached.
+ */
+async function whatsappPhoneNumberId(
+  connection: typeof socialConnections.$inferSelect,
+  userId: string,
+): Promise<string> {
+  const cached = connection.metadata?.waPhoneNumberId;
+  if (typeof cached === "string" && cached) return cached;
+
+  const result = await executeTool("WHATSAPP_GET_PHONE_NUMBERS", {
+    userId,
+    connectedAccountId: connection.composioAccountId,
+    args: {},
+  });
+  if (!result.successful) {
+    throw new Error(result.error ?? "WhatsApp did not list a business phone number for this account.");
+  }
+  const id = findPhoneNumberId(result.data);
+  if (!id) {
+    throw new Error(
+      "WhatsApp returned no phone_number_id. Save the number's ID on the WhatsApp account card, then retry.",
+    );
+  }
+  await rememberConnection(connection, { waPhoneNumberId: id });
+  return id;
 }
 
 /** LinkedIn posts require the author URN, which is not on the grant itself. */
@@ -444,13 +503,101 @@ export async function publishTarget(targetId: string): Promise<PublishOutcome> {
         break;
       }
       case "tiktok": {
-        result = {
-          successful: false,
-          data: null,
-          raw: null,
-          error:
-            "TikTok publishing needs an audited Content Posting app and a direct video file upload, which this connection cannot do yet.",
-        };
+        // Composio's Content Posting tools pull the asset from a public URL, so a
+        // signed media URL is enough — no direct file upload step is needed.
+        if (video) {
+          result = await executeTool("TIKTOK_PUBLISH_VIDEO", {
+            userId,
+            connectedAccountId,
+            args: {
+              video_url: video.url,
+              caption: caption.slice(0, 2200),
+              privacy_level: "PUBLIC_TO_EVERYONE",
+            },
+          });
+        } else if (media.length > 0) {
+          const images = media
+            .filter((item) => item.mimeType.startsWith("image/"))
+            .slice(0, 35);
+          if (images.length === 0) {
+            return fail(
+              "TikTok accepts video or JPG/JPEG/WEBP photos, so the attached files were not sent.",
+            );
+          }
+          result = await executeTool("TIKTOK_POST_PHOTO", {
+            userId,
+            connectedAccountId,
+            args: {
+              photo_images: images.map((item) => item.url),
+              photo_cover_index: 0,
+              post_mode: "DIRECT_POST",
+              title: (post.title || caption.split("\n")[0] || "New post").slice(0, 90),
+              description: caption.slice(0, 4000),
+              privacy_level: "PUBLIC_TO_EVERYONE",
+            },
+          });
+        } else {
+          return fail("TikTok needs a video or photos for this post.");
+        }
+        break;
+      }
+      case "whatsapp": {
+        // WhatsApp has no feed: a publish is a Cloud API message to one recipient.
+        // The recipient (and an optional approved template) is saved per account.
+        const meta = connection.metadata ?? {};
+        const recipient = typeof meta.waRecipient === "string" ? meta.waRecipient : "";
+        if (!recipient) {
+          return fail(
+            "WhatsApp needs a recipient number. Open Accounts, save one on the WhatsApp card, then retry.",
+          );
+        }
+        const phoneNumberId =
+          typeof meta.waPhoneNumberId === "string" && meta.waPhoneNumberId
+            ? meta.waPhoneNumberId
+            : await whatsappPhoneNumberId(connection, userId);
+        const templateName = typeof meta.waTemplateName === "string" ? meta.waTemplateName : "";
+        const templateLanguage =
+          typeof meta.waTemplateLanguage === "string" && meta.waTemplateLanguage
+            ? meta.waTemplateLanguage
+            : "en_US";
+
+        if (templateName) {
+          // Only template messages are allowed outside the 24-hour session window.
+          result = await executeTool("WHATSAPP_SEND_MARKETING_MESSAGE", {
+            userId,
+            connectedAccountId,
+            args: {
+              phone_number_id: phoneNumberId,
+              messaging_product: "whatsapp",
+              recipient_type: "individual",
+              type: "template",
+              to: recipient,
+              template: { name: templateName, language: { code: templateLanguage } },
+            },
+          });
+        } else if (media[0]) {
+          result = await executeTool("WHATSAPP_SEND_MEDIA", {
+            userId,
+            connectedAccountId,
+            args: {
+              phone_number_id: phoneNumberId,
+              media_type: media[0].mimeType.startsWith("video/") ? "video" : "image",
+              to_number: recipient,
+              link: media[0].url,
+              ...(caption ? { caption: caption.slice(0, 1024) } : {}),
+            },
+          });
+        } else {
+          result = await executeTool("WHATSAPP_SEND_MESSAGE", {
+            userId,
+            connectedAccountId,
+            args: {
+              phone_number_id: phoneNumberId,
+              to_number: recipient,
+              text: caption.slice(0, 4096),
+            },
+          });
+        }
         break;
       }
       case "youtube": {

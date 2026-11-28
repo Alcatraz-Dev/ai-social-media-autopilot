@@ -2,11 +2,15 @@ import Link from "next/link";
 import {
   ArrowRight,
   BadgeCheck,
+  Bookmark,
   CircleSlash,
   Clock3,
   Heart,
   Layers,
+  MessageCircle,
   MessageSquare,
+  MoreHorizontal,
+  Send,
   ShieldCheck,
   Sparkles,
   TriangleAlert,
@@ -189,24 +193,40 @@ export default function LandingPage() {
                   <div className="flex items-center justify-center bg-muted/30 p-5">
                     <div className="w-full max-w-[248px] overflow-hidden rounded-lg bg-card ring-1 ring-foreground/10">
                       <div className="flex items-center gap-2 px-2.5 py-2">
-                        <span className="size-6 rounded-full bg-foreground/85" aria-hidden />
-                        <div className="min-w-0">
-                          <p className="truncate text-[11px] font-semibold">your.studio</p>
-                          <p className="text-[9px] text-muted-foreground">Sponsored · original audio</p>
-                        </div>
-                        <span className="ml-auto text-[14px] leading-none text-muted-foreground" aria-hidden>
-                          ⋯
+                        <span
+                          className="flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-[9.5px] font-semibold text-background"
+                          aria-hidden
+                        >
+                          S
                         </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-[11.5px] font-semibold leading-tight">your.studio</p>
+                          <p className="truncate text-[9px] leading-tight text-muted-foreground">
+                            Sponsored · Original audio
+                          </p>
+                        </div>
+                        <MoreHorizontal className="ml-auto size-4 shrink-0 text-muted-foreground" aria-hidden />
                       </div>
-                      <div className="aspect-square bg-gradient-to-br from-[var(--accent-soft)] via-muted to-[var(--warn-soft)]" aria-hidden />
-                      <div className="flex items-center gap-3 px-2.5 py-2 text-[11px]" aria-hidden>
-                        <Heart className="size-3.5" />
-                        <MessageSquare className="size-3.5" />
-                        <span className="text-muted-foreground">↗</span>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/demo/studio-post.jpg"
+                        alt="A studio desk in afternoon light, an edit timeline open on the monitor"
+                        className="aspect-square w-full object-cover"
+                      />
+                      <div className="flex items-center gap-3.5 px-2.5 pb-1.5 pt-2 text-foreground" aria-hidden>
+                        <Heart className="size-4" />
+                        <MessageCircle className="size-4" />
+                        <Send className="size-4" />
+                        <Bookmark className="ml-auto size-4" />
                       </div>
                       <p className="px-2.5 pb-3 text-[10.5px] leading-relaxed">
                         <span className="font-semibold">your.studio</span> The studio ran on one idea
-                        for a year: make the first ten seconds earn the next ten…
+                        for a year: make the first ten seconds earn the next ten. Here is what changed
+                        when we finally measured it.{" "}
+                        <span className="text-muted-foreground">more</span>
+                      </p>
+                      <p className="border-t border-border px-2.5 py-2 text-[10px] text-muted-foreground">
+                        Add a comment…
                       </p>
                     </div>
                   </div>

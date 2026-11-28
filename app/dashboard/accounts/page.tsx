@@ -22,16 +22,24 @@ import {
   capabilityLabel,
   getPlatform,
   type CapabilityState,
+  type Platform,
 } from "@/lib/platforms";
+import { listAuthConfigs } from "@/lib/composio";
 import { PageHeader, SectionHeading } from "@/components/page-header";
 import { EmptyState } from "@/components/empty-state";
 import { Metric } from "@/components/metric";
 import { PlatformIcon } from "@/components/platform-badge";
 import { CapabilityPill, StatusBadge } from "@/components/status-badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { relativeTime } from "@/lib/format";
 import { ConfirmForm } from "@/components/confirm-form";
-import { connectPlatform, disconnectAccount, syncConnections } from "../actions/connections";
+import {
+  connectPlatform,
+  disconnectAccount,
+  saveWhatsAppTarget,
+  syncConnections,
+} from "../actions/connections";
 import { cn } from "cn";
 
 export const metadata: Metadata = { title: "Accounts" };
@@ -46,6 +54,9 @@ const ATTENTION_COPY: Record<string, string> = {
 const ERROR_COPY: Record<string, string> = {
   composio_missing: "Composio is not configured, so no OAuth flow can start.",
   not_found: "That connection does not belong to this workspace.",
+  unknown_connection: "That connection does not belong to this workspace.",
+  whatsapp_recipient:
+    "WhatsApp needs a full international number, digits only (for example 14155551234).",
 };
 
 function Notice({
@@ -86,7 +97,13 @@ function Capability({ label, state }: { label: string; state?: string }) {
 export default async function AccountsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ connected?: string; disconnected?: string; synced?: string; error?: string }>;
+  searchParams: Promise<{
+    connected?: string;
+    disconnected?: string;
+    synced?: string;
+    saved?: string;
+    error?: string;
+  }>;
 }) {
   const { workspace } = await requireWorkspace();
   const params = await searchParams;
@@ -123,6 +140,22 @@ export default async function AccountsPage({
 
   const connectedPlatforms = new Set(connections.map((connection) => connection.platform));
   const available = PLATFORM_LIST.filter((platform) => !connectedPlatforms.has(platform.key));
+
+  // Toolkits that need your own OAuth app only become connectable once that auth
+  // config exists in Composio, so readiness is read live instead of assumed from
+  // the static list. Without this a configured Threads app still offered setup.
+  const authConfigReady: Partial<Record<Platform, boolean>> = {};
+  if (isComposioConfigured) {
+    try {
+      const configured = new Set((await listAuthConfigs()).map((config) => config.toolkitSlug));
+      for (const platform of PLATFORM_LIST) authConfigReady[platform.key] = configured.has(platform.key);
+    } catch {
+      for (const platform of PLATFORM_LIST) authConfigReady[platform.key] = false;
+    }
+  }
+  const needsSetup = available.filter(
+    (platform) => COMPOSIO_NEEDS_OWN_OAUTH.includes(platform.key) && !authConfigReady[platform.key],
+  );
   const activeCount = connections.filter((connection) => connection.status === "active").length;
   const attentionCount = connections.filter(
     (connection) => connection.status === "pending" || connection.status === "expired" || connection.status === "error",
@@ -177,6 +210,12 @@ export default async function AccountsPage({
             </Notice>
           );
         })()}
+      {params.saved === "whatsapp" && (
+        <Notice tone="success">
+          WhatsApp target saved. Sends go to that number; the template is used outside the 24-hour
+          customer service window.
+        </Notice>
+      )}
       {params.disconnected && (
         <Notice tone="muted">Connection removed. Past posts and comments stay in your history.</Notice>
       )}
@@ -242,6 +281,8 @@ export default async function AccountsPage({
             {connections.map((connection) => {
               const spec = getPlatform(connection.platform);
               if (!spec) return null;
+              const wa = (connection.metadata ?? {}) as Record<string, unknown>;
+              const waText = (key: string) => (typeof wa[key] === "string" ? (wa[key] as string) : "");
               return (
                 <article
                   key={connection.id}
@@ -292,6 +333,55 @@ export default async function AccountsPage({
                     <Capability label="Comments" state={connection.capabilities.readComments} />
                     <Capability label="Reply" state={connection.capabilities.reply} />
                   </div>
+
+                  {connection.platform === "whatsapp" && (
+                    <form action={saveWhatsAppTarget} className="mt-3 grid gap-2 border-t border-border pt-3 sm:grid-cols-2">
+                      <input type="hidden" name="connectionId" value={connection.id} />
+                      <label className="block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground sm:col-span-2">
+                        Recipient number
+                        <Input
+                          name="recipient"
+                          type="tel"
+                          inputMode="tel"
+                          defaultValue={waText("waRecipient")}
+                          placeholder="14155551234"
+                          className="mt-1 h-8 text-[12px] tracking-normal"
+                        />
+                      </label>
+                      <label className="block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground">
+                        Template name
+                        <Input
+                          name="templateName"
+                          defaultValue={waText("waTemplateName")}
+                          placeholder="Optional"
+                          className="mt-1 h-8 text-[12px] tracking-normal"
+                        />
+                      </label>
+                      <label className="block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground">
+                        Template language
+                        <Input
+                          name="templateLanguage"
+                          defaultValue={waText("waTemplateLanguage") || "en_US"}
+                          placeholder="en_US"
+                          className="mt-1 h-8 text-[12px] tracking-normal"
+                        />
+                      </label>
+                      <label className="block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground">
+                        Phone number ID
+                        <Input
+                          name="phoneNumberId"
+                          defaultValue={waText("waPhoneNumberId")}
+                          placeholder="Discovered automatically"
+                          className="mt-1 h-8 text-[12px] tracking-normal"
+                        />
+                      </label>
+                      <div className="flex items-end">
+                        <Button type="submit" size="sm" variant="outline" className="h-8 px-2.5 text-[11.5px]">
+                          Save target
+                        </Button>
+                      </div>
+                    </form>
+                  )}
 
                   {connection.lastError && (
                     <p className="mt-3 rounded-md bg-[var(--danger-soft)] px-2.5 py-2 text-[11.5px] leading-relaxed text-[var(--danger-ink)]">
@@ -351,6 +441,7 @@ export default async function AccountsPage({
           <div className="overflow-hidden rounded-xl border border-border bg-card">
             {available.map((platform, index) => {
               const needsOwnApp = COMPOSIO_NEEDS_OWN_OAUTH.includes(platform.key);
+              const ready = !needsOwnApp || authConfigReady[platform.key] === true;
               return (
                 <div
                   key={platform.key}
@@ -363,13 +454,13 @@ export default async function AccountsPage({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-[13px] font-medium">{platform.label}</p>
-                      {needsOwnApp ? (
+                      {needsOwnApp && !ready ? (
                         <span className="inline-flex items-center rounded bg-[var(--warn-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--warn-ink)]">
-                          Your OAuth app
+                          OAuth app needed
                         </span>
                       ) : (
                         <span className="inline-flex items-center rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--success-ink)]">
-                          Managed OAuth
+                          {needsOwnApp ? "Your OAuth app" : "Managed OAuth"}
                         </span>
                       )}
                     </div>
@@ -385,12 +476,12 @@ export default async function AccountsPage({
                     />
                   </div>
 
-                  {needsOwnApp ? (
+                  {!ready ? (
                     <Link
-                      href="/dashboard/accounts/connect#provider-setup"
+                      href={`/dashboard/accounts/connect#connect-${platform.key}`}
                       className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-7 px-2.5 text-[11.5px]")}
                     >
-                      Setup steps
+                      Connect
                     </Link>
                   ) : (
                     <form action={connectPlatform}>
@@ -404,15 +495,13 @@ export default async function AccountsPage({
               );
             })}
           </div>
-          {available.some((platform) => COMPOSIO_NEEDS_OWN_OAUTH.includes(platform.key)) && (
+          {needsSetup.length > 0 && (
             <p className="mt-2.5 text-[11.5px] leading-relaxed text-muted-foreground">
-              Composio has managed credentials for Instagram, Facebook, YouTube and LinkedIn only.
-              TikTok and Threads need an OAuth app registered under your own developer account —
-              open{" "}
-              <Link href="/dashboard/accounts/connect#provider-setup" className="underline underline-offset-2 hover:text-foreground">
-                setup steps
-              </Link>
-              .
+              Composio has no managed app for{" "}
+              {needsSetup.map((platform) => platform.label).join(" or ")}.{" "}
+              {needsSetup.length === 1 ? "It needs" : "They need"} an OAuth app you register once in
+              the provider&apos;s portal and add as an auth config in Composio; once it is there,
+              Connect appears here.
             </p>
           )}
         </div>

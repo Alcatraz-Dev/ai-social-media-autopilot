@@ -317,6 +317,23 @@ export function PlatformPreview({ platform, caption, title, media, account, clas
         </div>
       )}
 
+      {platform === "whatsapp" && (
+        <div className="rounded-lg bg-[#efeae2] p-3 ring-1 ring-foreground/10">
+          <div className="ml-auto max-w-[88%] rounded-lg rounded-tr-sm bg-[#d9fdd3] p-2">
+            {media.length > 0 && (
+              <MediaFrame media={media} aspect="4 / 5" className="mb-1.5 rounded-md" />
+            )}
+            <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-[#111b21]">
+              {text || <span className="text-[#667781]">Your message appears here.</span>}
+            </p>
+            <p className="mt-1 text-right text-[9px] text-[#667781] numeral">now · delivered</p>
+          </div>
+          <p className="mt-2 text-[9.5px] leading-relaxed text-[#667781]">
+            Save a recipient on the WhatsApp card in Accounts; outside the 24-hour window an approved template is required.
+          </p>
+        </div>
+      )}
+
       <p className="mt-2 text-center text-[9.5px] uppercase tracking-[0.12em] text-muted-foreground">
         Simulated preview · {spec.label}
       </p>

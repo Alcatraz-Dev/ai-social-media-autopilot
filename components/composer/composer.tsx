@@ -25,10 +25,11 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PlatformIcon } from "@/components/platform-badge";
 import { PlatformPreview, type PreviewMedia } from "@/components/previews/platform-preview";
-import { MediaUploader } from "@/components/media-uploader";
+import { MediaUploader, type UploadedAsset } from "@/components/media-uploader";
 import type { SerializedMedia } from "@/lib/media-library";
 import { getPlatform, isPlatform, validateCaption, type Platform } from "@/lib/platforms";
 import { deletePost, savePost, type SavePostResult } from "@/app/dashboard/actions/posts";
+import { deleteMedia } from "@/app/dashboard/actions/media";
 import { disconnectAccount } from "@/app/dashboard/actions/connections";
 import { runComposerAi } from "@/app/dashboard/actions/ai-content";
 import { ConfirmForm } from "@/components/confirm-form";
@@ -120,6 +121,10 @@ export function Composer({
     return preferred ? [preferred.id] : [];
   });
   const [mediaIds, setMediaIds] = useState<string[]>(initial?.mediaIds ?? []);
+  // Assets uploaded in this session, so the preview updates before the server
+  // round-trip that adds them to the library props lands.
+  const [uploadedMedia, setUploadedMedia] = useState<SerializedMedia[]>([]);
+  const [previewId, setPreviewId] = useState<string | null>(null);
   const [scheduledAt, setScheduledAt] = useState(toLocalInput(initial?.scheduledAt ?? null));
   const [showMediaPicker, setShowMediaPicker] = useState(false);
   const [tab, setTab] = useState<string>("shared");
@@ -154,12 +159,18 @@ export function Composer({
 
   const activeCaption = activePlatform ? (captions[activePlatform] ?? content) : content;
 
-  const selectedMedia = media.filter((asset) => mediaIds.includes(asset.id));
-  const previewMedia: PreviewMedia[] = selectedMedia.map((asset) => ({
-    url: asset.url,
-    mimeType: asset.mimeType,
-    kind: asset.kind,
-  }));
+  const library = useMemo(() => {
+    const known = new Set(media.map((asset) => asset.id));
+    return [...media, ...uploadedMedia.filter((asset) => !known.has(asset.id))];
+  }, [media, uploadedMedia]);
+
+  const selectedMedia = library.filter((asset) => mediaIds.includes(asset.id));
+  // One asset is previewed at a time: the one the user picked, else the first
+  // selected item, so attaching media always shows something in the preview.
+  const previewAsset = selectedMedia.find((asset) => asset.id === previewId) ?? selectedMedia[0] ?? null;
+  const previewMedia: PreviewMedia[] = previewAsset
+    ? [{ url: previewAsset.url, mimeType: previewAsset.mimeType, kind: previewAsset.kind }]
+    : [];
 
   const activeConnection = selectedConnections.find(
     (connection) => connection.platform === activePlatform,
@@ -172,10 +183,50 @@ export function Composer({
     );
   };
 
+  const selectMedia = (id: string) => {
+    // Clicking an unselected item attaches it and previews it; clicking another
+    // selected item switches the preview; clicking the preview itself detaches.
+    if (!mediaIds.includes(id)) {
+      setMediaIds((current) => [...current, id].slice(0, 10));
+      setPreviewId(id);
+      return;
+    }
+    if (previewId !== id) {
+      setPreviewId(id);
+      return;
+    }
+    setMediaIds((current) => current.filter((value) => value !== id));
+  };
+
   const toggleMedia = (id: string) => {
     setMediaIds((current) =>
       current.includes(id) ? current.filter((value) => value !== id) : [...current, id].slice(0, 10),
     );
+  };
+
+  const deleteAsset = async (formData: FormData) => {
+    const id = String(formData.get("mediaId") ?? "");
+    // Detach locally first: the server action refreshes the library props, but the
+    // selection must not keep pointing at a file that is being removed.
+    setUploadedMedia((current) => current.filter((asset) => asset.id !== id));
+    setMediaIds((current) => current.filter((value) => value !== id));
+    setPreviewId((current) => (current === id ? null : current));
+    await deleteMedia(formData);
+    router.refresh();
+  };
+
+  const handleUploaded = (assets: UploadedAsset[]) => {
+    const createdAt = new Date().toISOString();
+    setUploadedMedia((current) => [
+      ...assets.map((asset) => ({ ...asset, createdAt })),
+      ...current,
+    ]);
+    setMediaIds((current) => {
+      const next = [...current];
+      for (const asset of assets) if (!next.includes(asset.id)) next.push(asset.id);
+      return next.slice(0, 10);
+    });
+    if (assets[0]) setPreviewId(assets[0].id);
   };
 
   const setActiveCaption = (value: string) => {
@@ -267,7 +318,16 @@ export function Composer({
       if (response.warnings.length > 0) {
         response.warnings.forEach((warning) => toast.warning(warning));
       }
-      if (mode !== "draft") router.refresh();
+      if (mode !== "draft") {
+        // A new post has been scheduled or sent, so the composer starts clean for
+        // the next one. Editing keeps its media: re-saving an emptied form would
+        // otherwise strip the media off the post that already exists.
+        if (!initial?.id) {
+          setMediaIds([]);
+          setPreviewId(null);
+        }
+        router.refresh();
+      }
     } finally {
       setBusy(null);
     }
@@ -679,45 +739,76 @@ export function Composer({
             </button>
           }
         >
-          {showMediaPicker && <MediaUploader className="mb-3" compact />}
+          {showMediaPicker && (
+            <MediaUploader className="mb-3" compact onUploaded={handleUploaded} />
+          )}
 
-          {media.length === 0 ? (
+          {library.length === 0 ? (
             <p className="rounded-lg border border-dashed border-border px-3 py-4 text-center text-[11.5px] text-muted-foreground">
               No media yet. Upload an image or video, or continue with a text-only post where the
               platform allows it.
             </p>
           ) : (
             <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
-              {media.slice(0, 18).map((asset) => {
+              {library.slice(0, 18).map((asset) => {
                 const selected = mediaIds.includes(asset.id);
                 const position = mediaIds.indexOf(asset.id);
+                const isPreview = previewAsset?.id === asset.id;
                 return (
-                  <button
+                  <div
                     key={asset.id}
-                    type="button"
-                    onClick={() => toggleMedia(asset.id)}
                     className={cn(
                       "group relative aspect-square overflow-hidden rounded-md ring-1 transition-all",
                       selected ? "ring-2 ring-[var(--accent-ink)]" : "ring-foreground/10 hover:ring-foreground/25",
                     )}
-                    aria-pressed={selected}
-                    aria-label={`${selected ? "Remove" : "Select"} ${asset.filename}`}
                   >
-                    {asset.kind === "video" ? (
-                      <video src={asset.url} className="size-full object-cover" muted aria-hidden />
-                    ) : (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={asset.url} alt="" className="size-full object-cover" />
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => selectMedia(asset.id)}
+                      className="absolute inset-0 size-full"
+                      aria-pressed={selected}
+                      aria-label={`${selected ? (isPreview ? "Detach" : "Preview") : "Attach"} ${asset.filename}`}
+                    >
+                      {asset.kind === "video" ? (
+                        <video src={asset.url} className="size-full object-cover" muted aria-hidden />
+                      ) : (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={asset.url} alt="" className="size-full object-cover" />
+                      )}
+                    </button>
                     {selected && (
-                      <span className="absolute right-1 top-1 flex size-4 items-center justify-center rounded-full bg-[var(--accent-ink)] text-[9px] font-bold text-white">
+                      <span className="pointer-events-none absolute right-1 top-1 flex size-4 items-center justify-center rounded-full bg-[var(--accent-ink)] text-[9px] font-bold text-white">
                         {position + 1}
                       </span>
                     )}
-                  </button>
+                    {isPreview && (
+                      <span className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/65 py-0.5 text-[8.5px] font-medium uppercase tracking-[0.08em] text-white">
+                        Preview
+                      </span>
+                    )}
+                    <div className="absolute left-1 top-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                      <ConfirmForm
+                        action={deleteAsset}
+                        fields={{ mediaId: asset.id }}
+                        title="Delete this file?"
+                        description={`${asset.filename} is removed from storage and detached from this post. Published posts keep their copy at the provider.`}
+                        confirmLabel="Delete file"
+                        destructive
+                        className="flex size-5 items-center justify-center rounded bg-black/60 text-white hover:bg-black/80"
+                      >
+                        <Trash2 className="size-3" aria-hidden />
+                      </ConfirmForm>
+                    </div>
+                  </div>
                 );
               })}
             </div>
+          )}
+
+          {mediaIds.length > 1 && (
+            <p className="mt-2 text-[10.5px] leading-relaxed text-muted-foreground">
+              Click another thumbnail to preview it; click the previewed one to detach it.
+            </p>
           )}
 
           {mediaIds.length > 0 && (

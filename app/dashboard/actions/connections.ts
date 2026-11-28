@@ -13,9 +13,15 @@ import {
   createConnectionLink,
   deleteConnectedAccount,
   ensureAuthConfig,
+  ensureOwnAuthConfig,
 } from "@/lib/composio";
 import { reconcileConnections } from "@/lib/connections";
-import { PLATFORM_SPECS, isPlatform, type Platform } from "@/lib/platforms";
+import {
+  COMPOSIO_NEEDS_OWN_OAUTH,
+  PLATFORM_SPECS,
+  isPlatform,
+  type Platform,
+} from "@/lib/platforms";
 
 function capabilitiesFor(platform: Platform) {
   return { ...PLATFORM_SPECS[platform].capabilities };
@@ -34,25 +40,17 @@ async function requestOrigin(): Promise<string> {
   return `${protocol}://${host}`;
 }
 
-export async function connectPlatform(formData: FormData) {
-  const platform = String(formData.get("platform") ?? "");
-  if (!isPlatform(platform)) redirect("/dashboard/accounts/connect?error=unknown_platform");
-
-  const { user, workspace } = await requireWorkspace();
-
-  if (!isComposioConfigured) {
-    redirect("/dashboard/accounts/connect?error=composio_missing");
-  }
-
-  let authConfigId: string;
-  try {
-    // Creates a Composio-managed auth config on first use; the API key is
-    // enough, so a brand-new project no longer needs manual dashboard setup.
-    authConfigId = await ensureAuthConfig(platform);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : "link_failed";
-    redirect(`/dashboard/accounts/connect?error=${encodeURIComponent(message)}&platform=${platform}`);
-  }
+/**
+ * Creates the hosted auth link, records the placeholder row and sends the user
+ * to the provider's consent screen. Managed networks and networks that use your
+ * own OAuth app differ only in how their auth config was obtained.
+ */
+async function beginConnection(
+  platform: Platform,
+  authConfigId: string,
+  session: { user: { id: string }; workspace: { id: string; ownerId: string } },
+): Promise<never> {
+  const { user, workspace } = session;
 
   let link: { redirectUrl: string; id?: string };
   try {
@@ -114,6 +112,89 @@ export async function connectPlatform(formData: FormData) {
   });
 
   redirect(link.redirectUrl);
+}
+
+export async function connectPlatform(formData: FormData) {
+  const platform = String(formData.get("platform") ?? "");
+  if (!isPlatform(platform)) redirect("/dashboard/accounts/connect?error=unknown_platform");
+
+  const { user, workspace } = await requireWorkspace();
+
+  if (!isComposioConfigured) {
+    redirect("/dashboard/accounts/connect?error=composio_missing");
+  }
+
+  let authConfigId: string;
+  if (COMPOSIO_NEEDS_OWN_OAUTH.includes(platform)) {
+    // Composio has no managed app for these toolkits. Use the project's auth
+    // config, or create one from the OAuth app credentials in the environment;
+    // without either, point at the setup guide instead of a dead end.
+    try {
+      authConfigId = await ensureOwnAuthConfig(platform);
+    } catch {
+      redirect(`/dashboard/accounts/connect?error=no_auth_config&platform=${platform}`);
+    }
+  } else {
+    try {
+      // Creates a Composio-managed auth config on first use; the API key is
+      // enough, so a brand-new project no longer needs manual dashboard setup.
+      authConfigId = await ensureAuthConfig(platform);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "link_failed";
+      redirect(`/dashboard/accounts/connect?error=${encodeURIComponent(message)}&platform=${platform}`);
+    }
+  }
+
+  await beginConnection(platform, authConfigId, { user, workspace });
+}
+
+/**
+ * WhatsApp has no feed: a publish is a Cloud API message to one recipient. The
+ * destination, the optional approved template and the sender phone_number_id
+ * are stored on the connection so the publisher can reuse them.
+ */
+export async function saveWhatsAppTarget(formData: FormData) {
+  const { workspace } = await requireWorkspace();
+  const connectionId = String(formData.get("connectionId") ?? "");
+  const digits = String(formData.get("recipient") ?? "").replace(/[^\d]/g, "");
+  const templateName = String(formData.get("templateName") ?? "").trim();
+  const templateLanguage = String(formData.get("templateLanguage") ?? "").trim();
+  const phoneNumberId = String(formData.get("phoneNumberId") ?? "").trim();
+
+  const [connection] = await db
+    .select()
+    .from(socialConnections)
+    .where(
+      and(
+        eq(socialConnections.id, connectionId),
+        eq(socialConnections.workspaceId, workspace.id),
+      ),
+    )
+    .limit(1);
+
+  if (!connection || connection.platform !== "whatsapp") {
+    redirect("/dashboard/accounts?error=unknown_connection");
+  }
+  if (digits.length < 8) {
+    redirect("/dashboard/accounts?error=whatsapp_recipient");
+  }
+
+  await db
+    .update(socialConnections)
+    .set({
+      metadata: {
+        ...connection.metadata,
+        waRecipient: digits,
+        waTemplateName: templateName,
+        waTemplateLanguage: templateLanguage || "en_US",
+        waPhoneNumberId: phoneNumberId,
+      },
+      updatedAt: new Date(),
+    })
+    .where(eq(socialConnections.id, connection.id));
+
+  revalidatePath("/dashboard/accounts");
+  redirect("/dashboard/accounts?saved=whatsapp");
 }
 
 export async function syncConnections() {

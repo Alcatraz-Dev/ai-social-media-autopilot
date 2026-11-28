@@ -33,13 +33,19 @@ export function CapabilityPill({
 }) {
   const tone =
     state === "supported"
-      ? "bg-[var(--success-soft)] text-[var(--success-ink)]"
+      ? "border-[var(--success-ink)]/15 bg-[var(--success-soft)] text-[var(--success-ink)]"
       : state === "requires-approval"
-        ? "bg-[var(--warn-soft)] text-[var(--warn-ink)]"
-        : "bg-muted text-muted-foreground";
+        ? "border-[var(--warn-ink)]/20 bg-[var(--warn-soft)] text-[var(--warn-ink)]"
+        : "border-border bg-muted text-muted-foreground";
   return (
-    <span className={cn("inline-flex items-center rounded px-1.5 py-0.5 text-[10.5px] font-medium", tone)}>
-      {label}
+    <span
+      className={cn(
+        "inline-flex max-w-full items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium leading-[1.2]",
+        tone,
+      )}
+    >
+      <span className="size-1.5 shrink-0 rounded-full bg-current opacity-80" aria-hidden />
+      <span className="min-w-0">{label}</span>
     </span>
   );
 }

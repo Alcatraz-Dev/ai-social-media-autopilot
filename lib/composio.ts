@@ -128,10 +128,25 @@ export async function deleteConnectedAccount(accountId: string): Promise<void> {
 }
 
 /**
+ * The redirect URI Composio handles for an OAuth app you own, as reported by
+ * `/toolkits/{slug}` (`auth_config_details[].fields.auth_config_creation.
+ * optional.oauth_redirect_uri.default`). Threads and TikTok both still default
+ * to the v1 auth-apps endpoint, so that is the value to allow-list in their
+ * developer consoles and store on the auth config; using a v3 callback instead
+ * is only valid if the provider app allow-lists that exact URL. Override with
+ * COMPOSIO_OAUTH_REDIRECT_URI when the auth config was built with a different
+ * callback — the provider rejects anything that is not an exact match.
+ */
+export const CUSTOM_OAUTH_REDIRECT_URI =
+  process.env.COMPOSIO_OAUTH_REDIRECT_URI?.trim() ||
+  "https://backend.composio.dev/api/v1/auth-apps/add";
+
+/**
  * Returns an auth config for a toolkit, creating a Composio-managed one when
  * the project has none. A fresh Composio project has zero auth configs, which
  * previously dead-ended the connect flow with `no_auth_config` even though the
- * API key was valid.
+ * API key was valid. Toolkits without managed credentials reject this call, so
+ * Threads and TikTok go through `ensureOwnAuthConfig` instead.
  */
 export async function ensureAuthConfig(toolkitSlug: string): Promise<string> {
   const existing = await listAuthConfigs(toolkitSlug);
@@ -158,9 +173,16 @@ export async function ensureAuthConfig(toolkitSlug: string): Promise<string> {
   return authConfigId;
 }
 
-export async function listAuthConfigs(toolkitSlug: string): Promise<
+/**
+ * Lists auth configs, optionally for one toolkit. Passing nothing fetches them
+ * all in one request, which is what the account screens use: a toolkit only
+ * becomes connectable once its config exists in the Composio project.
+ */
+export async function listAuthConfigs(toolkitSlug?: string): Promise<
   Array<{ id: string; toolkitSlug: string; authScheme?: string; managed?: boolean }>
 > {
+  const query = new URLSearchParams({ limit: "100" });
+  if (toolkitSlug) query.set("toolkit_slug", toolkitSlug);
   const payload = await request<{
     items?: Array<{
       id?: string;
@@ -174,17 +196,76 @@ export async function listAuthConfigs(toolkitSlug: string): Promise<
       is_composio_managed?: boolean;
       toolkit?: { slug?: string };
     }>;
-  }>(`/auth_configs?toolkit_slug=${encodeURIComponent(toolkitSlug)}&limit=100`);
+  }>(`/auth_configs?${query.toString()}`);
 
   const items = payload.items ?? payload.data ?? [];
   return items
     .filter((item): item is { id: string } & typeof item => typeof item.id === "string")
     .map((item) => ({
       id: item.id,
-      toolkitSlug: item.toolkit?.slug?.toLowerCase() ?? toolkitSlug,
+      toolkitSlug: item.toolkit?.slug?.toLowerCase() ?? toolkitSlug ?? "",
       authScheme: item.auth_scheme,
       managed: item.is_composio_managed,
     }));
+}
+
+/**
+ * Toolkits Composio ships without a managed OAuth app, mapped to the env prefix
+ * that holds the OAuth app you own. `/toolkits/{slug}` reports an empty
+ * `composio_managed_auth_schemes` and requires client id + secret for both.
+ */
+const OWN_APP_ENV_PREFIX: Record<string, string> = {
+  threads: "THREADS",
+  tiktok: "TIKTOK",
+};
+
+/** App credentials for a toolkit, read from `<PREFIX>_CLIENT_ID` and `<PREFIX>_CLIENT_SECRET`. */
+export function ownAppCredentials(
+  toolkitSlug: string,
+): { clientId: string; clientSecret: string } | null {
+  const prefix = OWN_APP_ENV_PREFIX[toolkitSlug];
+  if (!prefix) return null;
+  const clientId = process.env[`${prefix}_CLIENT_ID`]?.trim();
+  const clientSecret = process.env[`${prefix}_CLIENT_SECRET`]?.trim();
+  return clientId && clientSecret ? { clientId, clientSecret } : null;
+}
+
+/**
+ * Resolves the auth config for a toolkit that has no Composio-managed app: the
+ * project's existing config when there is one, otherwise a custom OAuth2 config
+ * built from the app credentials in the environment. Without either it throws
+ * `no_app_credentials`, which the connect flow reports as `no_auth_config`.
+ * The provider console must still allow-list `CUSTOM_OAUTH_REDIRECT_URI`.
+ */
+export async function ensureOwnAuthConfig(toolkitSlug: string): Promise<string> {
+  const existing = await listAuthConfigs(toolkitSlug);
+  if (existing[0]) return existing[0].id;
+
+  const credentials = ownAppCredentials(toolkitSlug);
+  if (!credentials) throw new ComposioError("no_app_credentials");
+
+  const created = await request<{ auth_config?: { id?: string }; id?: string }>("/auth_configs", {
+    method: "POST",
+    body: JSON.stringify({
+      toolkit: { slug: toolkitSlug },
+      auth_config: {
+        type: "use_custom_auth",
+        name: `auth_config_${toolkitSlug}`,
+        authScheme: "OAUTH2",
+        credentials: {
+          client_id: credentials.clientId,
+          client_secret: credentials.clientSecret,
+          oauth_redirect_uri: CUSTOM_OAUTH_REDIRECT_URI,
+        },
+      },
+    }),
+  });
+
+  const authConfigId = created.auth_config?.id ?? created.id;
+  if (!authConfigId) {
+    throw new ComposioError(`Composio did not return an auth config for ${toolkitSlug}.`);
+  }
+  return authConfigId;
 }
 
 export interface ToolExecution {

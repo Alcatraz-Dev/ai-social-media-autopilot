@@ -13,7 +13,7 @@ import { PageHeader, SectionHeading } from "@/components/page-header";
 import { PlatformIcon } from "@/components/platform-badge";
 import { CapabilityPill } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
-import { listAuthConfigs } from "@/lib/composio";
+import { CUSTOM_OAUTH_REDIRECT_URI, listAuthConfigs } from "@/lib/composio";
 import { connectPlatform } from "../../actions/connections";
 
 export const metadata: Metadata = { title: "Connect an account" };
@@ -22,7 +22,7 @@ export const dynamic = "force-dynamic";
 const ERROR_COPY: Record<string, string> = {
   composio_missing: "COMPOSIO_API_KEY is missing, so no OAuth flow can start.",
   no_auth_config:
-    "No auth config exists for this toolkit in your Composio project. Create one in the Composio dashboard (Auth configs → new). TikTok and Threads cannot use managed credentials and need an OAuth app you own.",
+    "Composio has no auth config for this toolkit in the project the app's COMPOSIO_API_KEY belongs to, and no app credentials were found to create one. Either add THREADS_CLIENT_ID/THREADS_CLIENT_SECRET (or TIKTOK_*) to the environment, or create the auth config in that same Composio project (Auth configs → new → OAuth2 with your own credentials), then press Connect.",
   link_failed: "Composio could not create the authorization link. Check the project API key and toolkit status.",
   unknown_platform: "Unknown platform.",
 };
@@ -36,12 +36,12 @@ const SETUP_GUIDES: Record<
     developerLabel: "developers.tiktok.com",
     scopes: ["user.info.basic", "video.upload", "video.publish"],
     steps: [
-      <>Create an app and add <strong className="font-medium text-foreground">Login Kit</strong> plus{" "}
+                    <>Create an app and add <strong className="font-medium text-foreground">Login Kit</strong> plus{" "}
         <strong className="font-medium text-foreground">Content Posting API</strong>.</>,
       <>Add the scopes listed below to the app.</>,
-      <>In Composio, create an OAuth2 auth config for TikTok. It shows the redirect URI — paste it
-        into the TikTok app (TikTok only accepts HTTPS), then save the client key and secret in
-        Composio.</>,
+      <>Allow-list the redirect URI below (TikTok only accepts HTTPS), then set{" "}
+        <code className="font-mono text-[11px]">TIKTOK_CLIENT_ID</code> and{" "}
+        <code className="font-mono text-[11px]">TIKTOK_CLIENT_SECRET</code> in the environment.</>,
     ],
     caveat: "Direct Post needs an app audit. Until it passes, publishes land in the creator's TikTok inbox as drafts — SOCIALIQ reports that instead of claiming a direct post.",
   },
@@ -52,12 +52,20 @@ const SETUP_GUIDES: Record<
     steps: [
       <>Create a Meta app and add the <strong className="font-medium text-foreground">Threads API</strong> use case.</>,
       <>Copy the Threads App ID and App Secret from the Threads API settings.</>,
-      <>Create an OAuth2 auth config for Threads in Composio, paste Composio&apos;s redirect URI into the
-        Meta app, and save the credentials in Composio.</>,
+      <>Allow-list the redirect URI below in the Meta app, then set{" "}
+        <code className="font-mono text-[11px]">THREADS_CLIENT_ID</code> and{" "}
+        <code className="font-mono text-[11px]">THREADS_CLIENT_SECRET</code> in the environment.</>,
     ],
     caveat: "While the Meta app is in development mode, only accounts added as testers can authorize it.",
   },
 };
+
+/** Masked fingerprint so a key/project mismatch is obvious without printing the key. */
+function composioKeyHint(): string {
+  const key = serverEnv.composio.apiKey;
+  if (!key) return "not set";
+  return `${key.slice(0, 3)}…${key.slice(-4)}`;
+}
 
 function SetupCard({ platform }: { platform: "tiktok" | "threads" }) {
   const spec = PLATFORM_SPECS[platform];
@@ -122,18 +130,13 @@ export default async function ConnectPage({
   const authConfigReady: Partial<Record<Platform, boolean>> = {};
   let configLookupFailed = false;
   if (isComposioConfigured) {
-    const results = await Promise.all(
-      PLATFORM_LIST.map(async (platform) => {
-        try {
-          const configs = await listAuthConfigs(platform.key);
-          return [platform.key, configs.length > 0] as const;
-        } catch {
-          return [platform.key, null] as const;
-        }
-      }),
-    );
-    configLookupFailed = results.some(([, ready]) => ready === null);
-    for (const [key, ready] of results) authConfigReady[key] = ready === true;
+    try {
+      const configs = await listAuthConfigs();
+      const configured = new Set(configs.map((config) => config.toolkitSlug));
+      for (const platform of PLATFORM_LIST) authConfigReady[platform.key] = configured.has(platform.key);
+    } catch {
+      configLookupFailed = true;
+    }
   }
 
   return (
@@ -221,7 +224,7 @@ export default async function ConnectPage({
           </span>
         </div>
         <a href="#provider-setup" className="ml-auto text-[11.5px] font-medium underline underline-offset-2">
-          Setup steps
+          Get credentials
         </a>
       </div>
 
@@ -230,7 +233,11 @@ export default async function ConnectPage({
           const needsOwnApp = COMPOSIO_NEEDS_OWN_OAUTH.includes(platform.key);
           const ready = authConfigReady[platform.key];
           return (
-          <article key={platform.key} className="surface flex flex-col p-4">
+          <article
+            key={platform.key}
+            id={`connect-${platform.key}`}
+            className="surface flex scroll-mt-24 flex-col p-4"
+          >
             <div className="flex items-start gap-3">
               <PlatformIcon platform={platform.key} size={40} />
               <div className="min-w-0 flex-1">
@@ -247,41 +254,23 @@ export default async function ConnectPage({
                     }
                   >
                     <span className="size-1.5 rounded-full bg-current" aria-hidden />
-                    {ready ? "Auth config ready" : "No auth config yet"}
+                    {ready
+                      ? "Auth config ready"
+                      : needsOwnApp
+                        ? "No auth config in Composio"
+                        : "No auth config yet"}
                   </p>
                 )}
               </div>
-              {ready ? (
-                <form action={connectPlatform}>
-                  <input type="hidden" name="platform" value={platform.key} />
-                  <Button type="submit" size="lg">
-                    Connect
-                  </Button>
-                </form>
-              ) : needsOwnApp ? (
-                <a
-                  href="#provider-setup"
-                  className="inline-flex h-9 items-center rounded-lg border border-border bg-background px-3 text-[12.5px] font-medium hover:bg-muted"
-                >
-                  Setup
-                </a>
-              ) : isComposioConfigured ? (
-                <a
-                  href="https://dashboard.composio.dev"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex h-9 items-center gap-1 rounded-lg border border-border bg-background px-3 text-[12.5px] font-medium hover:bg-muted"
-                >
-                  Create config <ExternalLink className="size-3" aria-hidden />
-                </a>
-              ) : (
-                <Button type="submit" size="lg" disabled>
+              <form action={connectPlatform}>
+                <input type="hidden" name="platform" value={platform.key} />
+                <Button type="submit" size="lg" disabled={!isComposioConfigured}>
                   Connect
                 </Button>
-              )}
+              </form>
             </div>
 
-            <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border pt-3 text-[11px] sm:grid-cols-4">
+            <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-2.5 border-t border-border pt-3 xl:grid-cols-4">
               {(
                 [
                   ["Publish", platform.capabilities.publish],
@@ -290,8 +279,10 @@ export default async function ConnectPage({
                   ["Like", platform.capabilities.like],
                 ] as const
               ).map(([label, state]) => (
-                <div key={label}>
-                  <p className="text-muted-foreground">{label}</p>
+                <div key={label} className="flex min-w-0 flex-col items-start gap-1">
+                  <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground">
+                    {label}
+                  </p>
                   <CapabilityPill state={state} label={capabilityLabel(state)} />
                 </div>
               ))}
@@ -327,13 +318,16 @@ export default async function ConnectPage({
               <p className="text-[11.5px] leading-relaxed text-muted-foreground">
                 {platform.notes[0]}
               </p>
-              {needsOwnApp ? (
+              {needsOwnApp && !ready && isComposioConfigured ? (
                 <a
                   href="#provider-setup"
                   className="mt-2 flex items-center justify-between gap-2 rounded-md bg-[var(--warn-soft)] px-2 py-1.5 text-[11px] leading-relaxed text-[var(--warn-ink)]"
                 >
-                  No managed OAuth — add your own app config in Composio first.
-                  <span className="shrink-0 font-medium underline underline-offset-2">Steps</span>
+                  Composio has no managed {platform.label} app, so Connect needs an auth config built
+                  from your app credentials (env vars or dashboard).{" "}
+                  <span className="shrink-0 font-medium underline underline-offset-2">
+                    Get credentials
+                  </span>
                 </a>
               ) : !ready && isComposioConfigured ? (
                 <p className="mt-2 rounded-md bg-[var(--warn-soft)] px-2 py-1.5 text-[11px] leading-relaxed text-[var(--warn-ink)]">
@@ -349,16 +343,29 @@ export default async function ConnectPage({
 
       <section id="provider-setup" className="mt-8 scroll-mt-24">
         <SectionHeading
-          title="Connect TikTok and Threads"
-          description="Composio's managed credentials cover four networks. These two need an OAuth app registered under your own developer account — created once, in the provider's portal."
+          title="Your TikTok and Threads OAuth app"
+          description="Composio has no managed app for these two networks, so they connect through an OAuth app you register once in the provider's portal."
         />
         <div className="grid gap-3 lg:grid-cols-2">
           <SetupCard platform="tiktok" />
           <SetupCard platform="threads" />
         </div>
         <p className="mt-3 text-[11.5px] leading-relaxed text-muted-foreground">
-          Both auth configs are created in the Composio dashboard. Once they exist, Connect here
-          runs the provider&apos;s own OAuth screen like every other network.
+          Redirect URI to allow-list in the app and on the Composio auth config:{" "}
+          <code className="break-all rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10.5px]">
+            {CUSTOM_OAUTH_REDIRECT_URI}
+          </code>
+        </p>
+        <p className="mt-2 text-[11.5px] leading-relaxed text-muted-foreground">
+          Credentials live in Composio, never in SchedulAl. Once the auth config exists, the card
+          above shows Connect and runs the provider&apos;s own OAuth screen like every other network.
+        </p>
+        <p className="mt-2 text-[11.5px] leading-relaxed text-muted-foreground">
+          This app talks to one Composio project: the one whose API key ends in{" "}
+          <code className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10.5px]">
+            {composioKeyHint()}
+          </code>
+          . An auth config created in any other project is invisible here.
         </p>
       </section>
 
