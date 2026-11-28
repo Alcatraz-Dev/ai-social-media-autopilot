@@ -329,7 +329,7 @@ export function PlatformPreview({ platform, caption, title, media, account, clas
             <p className="mt-1 text-right text-[9px] text-[#667781] numeral">now · delivered</p>
           </div>
           <p className="mt-2 text-[9.5px] leading-relaxed text-[#667781]">
-            Save a recipient on the WhatsApp card in Accounts; outside the 24-hour window an approved template is required.
+            Set the recipient under Message settings on the WhatsApp card in Accounts; outside the 24-hour window an approved template is required.
           </p>
         </div>
       )}

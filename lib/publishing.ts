@@ -16,6 +16,14 @@ import { getPlatform, type Platform } from "@/lib/platforms";
 import { executeTool, extractProviderId, ComposioError, type ToolExecution } from "@/lib/composio";
 import { signedObjectUrl } from "@/lib/storage";
 import { isComposioConfigured } from "@/lib/env";
+import { openToken, sealToken } from "@/lib/token-vault";
+import { publishThreadPost, refreshThreadsToken } from "@/lib/threads";
+import {
+  publishTikTokPhotos,
+  publishTikTokVideo,
+  refreshTikTokToken,
+  tiktokCredentials,
+} from "@/lib/tiktok";
 
 export interface PublishOutcome {
   targetId: string;
@@ -207,7 +215,7 @@ async function whatsappPhoneNumberId(
   const id = findPhoneNumberId(result.data);
   if (!id) {
     throw new Error(
-      "WhatsApp returned no phone_number_id. Save the number's ID on the WhatsApp account card, then retry.",
+      "WhatsApp listed no business phone number for this account. Add and verify a number in Meta Business Suite, then retry.",
     );
   }
   await rememberConnection(connection, { waPhoneNumberId: id });
@@ -304,6 +312,95 @@ function extractFacebookPages(data: unknown): Array<{ id: string; name: string }
       return { id: String(record.id), name: typeof record.name === "string" ? record.name : "" };
     })
     .filter((page): page is { id: string; name: string } => page !== null);
+}
+
+/**
+ * Reads the sealed Threads token for a connection the app authenticated itself,
+ * refreshing it when it is close to expiry. Threads only extends tokens that
+ * are more than 24 hours old, so a failed refresh is not fatal here: the publish
+ * call reports the real provider error instead.
+ */
+async function threadsAccessToken(
+  connection: typeof socialConnections.$inferSelect,
+): Promise<{ token: string; userId: string } | null> {
+  if (!connection.accessTokenCipher) return null;
+
+  const userId = connection.metadata?.threadsUserId;
+  if (typeof userId !== "string" || !userId) {
+    throw new Error(
+      "The Threads connection has no account id recorded. Reconnect Threads, then retry.",
+    );
+  }
+
+  let token: string;
+  try {
+    token = openToken(connection.accessTokenCipher);
+  } catch {
+    throw new Error(
+      "The stored Threads token can no longer be decrypted, which happens after the app secret is rotated. Reconnect Threads, then retry.",
+    );
+  }
+
+  const expiresAt = connection.tokenExpiresAt?.getTime() ?? 0;
+  if (expiresAt && expiresAt - Date.now() < 24 * 60 * 60 * 1000) {
+    try {
+      const refreshed = await refreshThreadsToken({ accessToken: token });
+      token = refreshed.accessToken;
+      await db
+        .update(socialConnections)
+        .set({
+          accessTokenCipher: sealToken(refreshed.accessToken),
+          tokenExpiresAt: refreshed.expiresAt,
+          updatedAt: new Date(),
+        })
+        .where(eq(socialConnections.id, connection.id));
+    } catch {
+      // Keep the current token; publishing will surface any real expiry error.
+    }
+  }
+
+  return { token, userId };
+}
+
+/**
+ * Reads the sealed TikTok token, refreshing it when the 24-hour access token is
+ * near expiry. TikTok rotates the refresh token on every refresh, so both are
+ * written back together.
+ */
+async function tiktokAccessToken(
+  connection: typeof socialConnections.$inferSelect,
+): Promise<string | null> {
+  if (!connection.accessTokenCipher) return null;
+
+  let token: string;
+  let refreshToken: string | null = null;
+  try {
+    token = openToken(connection.accessTokenCipher);
+    if (connection.refreshTokenCipher) refreshToken = openToken(connection.refreshTokenCipher);
+  } catch {
+    throw new Error(
+      "The stored TikTok token can no longer be decrypted, which happens after the app secret is rotated. Reconnect TikTok, then retry.",
+    );
+  }
+
+  const credentials = tiktokCredentials();
+  const expiresAt = connection.tokenExpiresAt?.getTime() ?? 0;
+  const needsRefresh = !expiresAt || expiresAt - Date.now() < 60 * 60 * 1000;
+  if (!needsRefresh || !refreshToken || !credentials) return token;
+
+  const refreshed = await refreshTikTokToken({ refreshToken, credentials });
+  await db
+    .update(socialConnections)
+    .set({
+      accessTokenCipher: sealToken(refreshed.accessToken),
+      refreshTokenCipher: refreshed.refreshToken
+        ? sealToken(refreshed.refreshToken)
+        : connection.refreshTokenCipher,
+      tokenExpiresAt: refreshed.expiresAt,
+      updatedAt: new Date(),
+    })
+    .where(eq(socialConnections.id, connection.id));
+  return refreshed.accessToken;
 }
 
 /** The Page post tool changes with the media type. */
@@ -432,7 +529,11 @@ export async function publishTarget(targetId: string): Promise<PublishOutcome> {
       `No active ${spec.label} connection. Reconnect the account before publishing, then retry from the calendar.`,
     );
   }
-  if (!isComposioConfigured) {
+  // Threads and TikTok grants this app holds itself publish straight to the
+  // provider; every other network still needs Composio to reach it.
+  const nativeGrant =
+    (spec.key === "threads" || spec.key === "tiktok") && Boolean(connection.accessTokenCipher);
+  if (!isComposioConfigured && !nativeGrant) {
     return fail(
       "Composio is not configured (COMPOSIO_API_KEY missing), so nothing was sent to the provider.",
     );
@@ -476,6 +577,17 @@ export async function publishTarget(targetId: string): Promise<PublishOutcome> {
         break;
       }
       case "threads": {
+        const native = await threadsAccessToken(connection);
+        if (native) {
+          const published = await publishThreadPost({
+            userId: native.userId,
+            accessToken: native.token,
+            caption,
+            ...(video ? { videoUrl: video.url } : image ? { imageUrl: image.url } : {}),
+          });
+          result = { successful: true, data: published, error: null, raw: published };
+          break;
+        }
         result = await executeTool("THREADS_CREATE_AND_SHARE_POST", {
           userId,
           connectedAccountId,
@@ -503,6 +615,34 @@ export async function publishTarget(targetId: string): Promise<PublishOutcome> {
         break;
       }
       case "tiktok": {
+        const native = await tiktokAccessToken(connection);
+        if (native) {
+          // Content Posting API: PULL_FROM_URL, so a public media URL is enough.
+          if (video) {
+            const published = await publishTikTokVideo({
+              accessToken: native,
+              caption,
+              videoUrl: video.url,
+            });
+            result = { successful: true, data: published, error: null, raw: published };
+          } else if (media.length > 0) {
+            const images = media.filter((item) => item.mimeType.startsWith("image/")).slice(0, 35);
+            if (images.length === 0) {
+              return fail(
+                "TikTok accepts video or JPG/JPEG/WEBP photos, so the attached files were not sent.",
+              );
+            }
+            const published = await publishTikTokPhotos({
+              accessToken: native,
+              caption,
+              imageUrls: images.map((item) => item.url),
+            });
+            result = { successful: true, data: published, error: null, raw: published };
+          } else {
+            return fail("TikTok needs a video or photos for this post.");
+          }
+          break;
+        }
         // Composio's Content Posting tools pull the asset from a public URL, so a
         // signed media URL is enough — no direct file upload step is needed.
         if (video) {
@@ -548,7 +688,7 @@ export async function publishTarget(targetId: string): Promise<PublishOutcome> {
         const recipient = typeof meta.waRecipient === "string" ? meta.waRecipient : "";
         if (!recipient) {
           return fail(
-            "WhatsApp needs a recipient number. Open Accounts, save one on the WhatsApp card, then retry.",
+            "WhatsApp needs a recipient number. Open Accounts, open Message settings on the WhatsApp card and save one, then retry.",
           );
         }
         const phoneNumberId =

@@ -142,6 +142,15 @@ export const socialConnections = pgTable(
     displayName: text("display_name").default("").notNull(),
     avatarUrl: text("avatar_url"),
     status: text("status").default("pending").notNull(), // pending | active | expired | error | disconnected
+    /**
+     * Sealed provider token for networks this app authenticates itself (Threads).
+     * Null for Composio-held grants, which never reach this process. Read it only
+     * through `lib/token-vault`. API responses must not expose this column.
+     */
+    accessTokenCipher: text("access_token_cipher"),
+    /** Some providers (TikTok) rotate access through a refresh token. Sealed too. */
+    refreshTokenCipher: text("refresh_token_cipher"),
+    tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
     capabilities: jsonb("capabilities").$type<Record<string, string>>().default({}).notNull(),
     metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}).notNull(),
     lastError: text("last_error"),

@@ -6,6 +6,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
+  ChevronDown,
   Info,
   Plus,
   RefreshCw,
@@ -25,6 +26,9 @@ import {
   type Platform,
 } from "@/lib/platforms";
 import { listAuthConfigs } from "@/lib/composio";
+import { threadsCredentials } from "@/lib/threads";
+import { tiktokCredentials } from "@/lib/tiktok";
+import { isTokenVaultConfigured } from "@/lib/token-vault";
 import { PageHeader, SectionHeading } from "@/components/page-header";
 import { EmptyState } from "@/components/empty-state";
 import { Metric } from "@/components/metric";
@@ -153,8 +157,14 @@ export default async function AccountsPage({
       for (const platform of PLATFORM_LIST) authConfigReady[platform.key] = false;
     }
   }
+  // Threads and TikTok are connected by this app, so they never wait on a
+  // Composio auth config.
   const needsSetup = available.filter(
-    (platform) => COMPOSIO_NEEDS_OWN_OAUTH.includes(platform.key) && !authConfigReady[platform.key],
+    (platform) =>
+      platform.key !== "threads" &&
+      platform.key !== "tiktok" &&
+      COMPOSIO_NEEDS_OWN_OAUTH.includes(platform.key) &&
+      !authConfigReady[platform.key],
   );
   const activeCount = connections.filter((connection) => connection.status === "active").length;
   const attentionCount = connections.filter(
@@ -166,7 +176,7 @@ export default async function AccountsPage({
       <PageHeader
         eyebrow="Workspace"
         title="Accounts"
-        description="Each connection is a real OAuth grant held by Composio. Capabilities below reflect what the network actually allows."
+        description="Each connection is a real OAuth grant — held by Composio, or encrypted here for Threads and TikTok. Capabilities below reflect what the network actually allows."
         actions={
           <>
             <form action={syncConnections}>
@@ -198,7 +208,7 @@ export default async function AccountsPage({
           if (returned?.status === "active") {
             return (
               <Notice tone="success">
-                {label} is connected — Composio confirmed the grant and publishing is unlocked.
+                {label} is connected — the grant was verified and publishing is unlocked.
               </Notice>
             );
           }
@@ -335,52 +345,62 @@ export default async function AccountsPage({
                   </div>
 
                   {connection.platform === "whatsapp" && (
-                    <form action={saveWhatsAppTarget} className="mt-3 grid gap-2 border-t border-border pt-3 sm:grid-cols-2">
-                      <input type="hidden" name="connectionId" value={connection.id} />
-                      <label className="block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground sm:col-span-2">
-                        Recipient number
-                        <Input
-                          name="recipient"
-                          type="tel"
-                          inputMode="tel"
-                          defaultValue={waText("waRecipient")}
-                          placeholder="14155551234"
-                          className="mt-1 h-8 text-[12px] tracking-normal"
-                        />
-                      </label>
-                      <label className="block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground">
-                        Template name
-                        <Input
-                          name="templateName"
-                          defaultValue={waText("waTemplateName")}
-                          placeholder="Optional"
-                          className="mt-1 h-8 text-[12px] tracking-normal"
-                        />
-                      </label>
-                      <label className="block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground">
-                        Template language
-                        <Input
-                          name="templateLanguage"
-                          defaultValue={waText("waTemplateLanguage") || "en_US"}
-                          placeholder="en_US"
-                          className="mt-1 h-8 text-[12px] tracking-normal"
-                        />
-                      </label>
-                      <label className="block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground">
-                        Phone number ID
-                        <Input
-                          name="phoneNumberId"
-                          defaultValue={waText("waPhoneNumberId")}
-                          placeholder="Discovered automatically"
-                          className="mt-1 h-8 text-[12px] tracking-normal"
-                        />
-                      </label>
-                      <div className="flex items-end">
-                        <Button type="submit" size="sm" variant="outline" className="h-8 px-2.5 text-[11.5px]">
-                          Save target
-                        </Button>
-                      </div>
-                    </form>
+                    // WhatsApp is a message, not a feed: the destination is the only
+                    // thing worth asking for, so it stays collapsed on an active card
+                    // instead of turning the connection into a settings form.
+                    <details className="group/wa mt-3 border-t border-border pt-3">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-[11.5px] text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
+                        <span className="min-w-0 truncate">
+                          {waText("waRecipient")
+                            ? `Sends to +${waText("waRecipient")}`
+                            : "No recipient saved yet"}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1">
+                          Message settings
+                          <ChevronDown
+                            className="size-3 transition-transform group-open/wa:rotate-180"
+                            aria-hidden
+                          />
+                        </span>
+                      </summary>
+                      <form action={saveWhatsAppTarget} className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                        <input type="hidden" name="connectionId" value={connection.id} />
+                        <label className="block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground sm:col-span-2">
+                          Recipient number
+                          <Input
+                            name="recipient"
+                            type="tel"
+                            inputMode="tel"
+                            defaultValue={waText("waRecipient")}
+                            placeholder="14155551234"
+                            className="mt-1 h-8 text-[12px] tracking-normal"
+                          />
+                        </label>
+                        <label className="block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground">
+                          Template name
+                          <Input
+                            name="templateName"
+                            defaultValue={waText("waTemplateName")}
+                            placeholder="Optional"
+                            className="mt-1 h-8 text-[12px] tracking-normal"
+                          />
+                        </label>
+                        <label className="block text-[10.5px] uppercase tracking-[0.1em] text-muted-foreground">
+                          Template language
+                          <Input
+                            name="templateLanguage"
+                            defaultValue={waText("waTemplateLanguage") || "en_US"}
+                            placeholder="en_US"
+                            className="mt-1 h-8 text-[12px] tracking-normal"
+                          />
+                        </label>
+                        <div className="sm:col-span-2">
+                          <Button type="submit" size="sm" variant="outline" className="h-8 px-2.5 text-[11.5px]">
+                            Save target
+                          </Button>
+                        </div>
+                      </form>
+                    </details>
                   )}
 
                   {connection.lastError && (
@@ -440,8 +460,12 @@ export default async function AccountsPage({
           />
           <div className="overflow-hidden rounded-xl border border-border bg-card">
             {available.map((platform, index) => {
-              const needsOwnApp = COMPOSIO_NEEDS_OWN_OAUTH.includes(platform.key);
-              const ready = !needsOwnApp || authConfigReady[platform.key] === true;
+              const native = platform.key === "threads" || platform.key === "tiktok";
+              const nativeReady = isTokenVaultConfigured() && Boolean(
+                platform.key === "threads" ? threadsCredentials() : tiktokCredentials(),
+              );
+              const needsOwnApp = !native && COMPOSIO_NEEDS_OWN_OAUTH.includes(platform.key);
+              const ready = native ? nativeReady : !needsOwnApp || authConfigReady[platform.key] === true;
               return (
                 <div
                   key={platform.key}
@@ -454,13 +478,13 @@ export default async function AccountsPage({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-[13px] font-medium">{platform.label}</p>
-                      {needsOwnApp && !ready ? (
+                      {!ready ? (
                         <span className="inline-flex items-center rounded bg-[var(--warn-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--warn-ink)]">
-                          OAuth app needed
+                          {native ? "App credentials missing" : "OAuth app needed"}
                         </span>
                       ) : (
                         <span className="inline-flex items-center rounded bg-[var(--success-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--success-ink)]">
-                          {needsOwnApp ? "Your OAuth app" : "Managed OAuth"}
+                          {native || needsOwnApp ? "Your OAuth app" : "Managed OAuth"}
                         </span>
                       )}
                     </div>

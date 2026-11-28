@@ -13,7 +13,6 @@ import {
   createConnectionLink,
   deleteConnectedAccount,
   ensureAuthConfig,
-  ensureOwnAuthConfig,
 } from "@/lib/composio";
 import { reconcileConnections } from "@/lib/connections";
 import {
@@ -120,29 +119,26 @@ export async function connectPlatform(formData: FormData) {
 
   const { user, workspace } = await requireWorkspace();
 
+  // Threads and TikTok run this app's own consent screen. Going through a
+  // Composio link would hand the network backend.composio.dev's redirect_uri,
+  // which the TikTok app has not allow-listed, so the consent screen always
+  // failed with a redirect_uri error.
+  if (COMPOSIO_NEEDS_OWN_OAUTH.includes(platform)) {
+    redirect(`/api/${platform}/connect`);
+  }
+
   if (!isComposioConfigured) {
     redirect("/dashboard/accounts/connect?error=composio_missing");
   }
 
   let authConfigId: string;
-  if (COMPOSIO_NEEDS_OWN_OAUTH.includes(platform)) {
-    // Composio has no managed app for these toolkits. Use the project's auth
-    // config, or create one from the OAuth app credentials in the environment;
-    // without either, point at the setup guide instead of a dead end.
-    try {
-      authConfigId = await ensureOwnAuthConfig(platform);
-    } catch {
-      redirect(`/dashboard/accounts/connect?error=no_auth_config&platform=${platform}`);
-    }
-  } else {
-    try {
-      // Creates a Composio-managed auth config on first use; the API key is
-      // enough, so a brand-new project no longer needs manual dashboard setup.
-      authConfigId = await ensureAuthConfig(platform);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "link_failed";
-      redirect(`/dashboard/accounts/connect?error=${encodeURIComponent(message)}&platform=${platform}`);
-    }
+  try {
+    // Creates a Composio-managed auth config on first use; the API key is
+    // enough, so a brand-new project no longer needs manual dashboard setup.
+    authConfigId = await ensureAuthConfig(platform);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "link_failed";
+    redirect(`/dashboard/accounts/connect?error=${encodeURIComponent(message)}&platform=${platform}`);
   }
 
   await beginConnection(platform, authConfigId, { user, workspace });
@@ -150,8 +146,9 @@ export async function connectPlatform(formData: FormData) {
 
 /**
  * WhatsApp has no feed: a publish is a Cloud API message to one recipient. The
- * destination, the optional approved template and the sender phone_number_id
- * are stored on the connection so the publisher can reuse them.
+ * destination and the optional approved template are stored on the connection
+ * so the publisher can reuse them. The sender's phone_number_id is not asked
+ * for: the publisher discovers it from the business account and caches it.
  */
 export async function saveWhatsAppTarget(formData: FormData) {
   const { workspace } = await requireWorkspace();
@@ -159,7 +156,6 @@ export async function saveWhatsAppTarget(formData: FormData) {
   const digits = String(formData.get("recipient") ?? "").replace(/[^\d]/g, "");
   const templateName = String(formData.get("templateName") ?? "").trim();
   const templateLanguage = String(formData.get("templateLanguage") ?? "").trim();
-  const phoneNumberId = String(formData.get("phoneNumberId") ?? "").trim();
 
   const [connection] = await db
     .select()
@@ -187,7 +183,6 @@ export async function saveWhatsAppTarget(formData: FormData) {
         waRecipient: digits,
         waTemplateName: templateName,
         waTemplateLanguage: templateLanguage || "en_US",
-        waPhoneNumberId: phoneNumberId,
       },
       updatedAt: new Date(),
     })
@@ -254,9 +249,18 @@ export async function disconnectAccount(formData: FormData) {
     }
   }
 
+  // A grant this app holds itself (Threads) is destroyed with the row; a
+  // Composio-held grant is revoked above and no token was ever stored here.
   await db
     .update(socialConnections)
-    .set({ status: "disconnected", updatedAt: new Date(), lastError: null })
+    .set({
+      status: "disconnected",
+      updatedAt: new Date(),
+      lastError: null,
+      accessTokenCipher: null,
+      refreshTokenCipher: null,
+      tokenExpiresAt: null,
+    })
     .where(eq(socialConnections.id, connection.id));
 
   await db.insert(activityLogs).values({

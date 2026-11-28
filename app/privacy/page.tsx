@@ -273,10 +273,12 @@ export default function PrivacyPage() {
 
       <LegalSection id="security" title="12. Security">
         <p>
-          Data is encrypted in transit. Access tokens are held by our integration provider and are
-          never exposed to the browser. Database access is restricted to the application, passwords
-          are stored only as hashes by our authentication provider, and administrative access is
-          limited and logged.
+          Data is encrypted in transit. Most access tokens are held by our integration provider and
+          never exposed to the browser. For Threads and TikTok, where we run the OAuth flow
+          ourselves, the tokens are stored encrypted at rest (AES-256-GCM with a key that lives only
+          in the server environment) and are only decrypted in memory to publish the posts you
+          schedule. Database access is restricted to the application, passwords are stored only as
+          hashes by our authentication provider, and administrative access is limited and logged.
         </p>
         <p>
           No service can promise perfect security. If a breach affects your data, we notify you and

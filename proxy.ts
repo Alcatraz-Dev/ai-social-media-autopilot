@@ -24,6 +24,8 @@ export default auth.middleware({
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico)$).*)",
+    // Static assets and domain-verification files (e.g. the TikTok URL-property
+    // .txt) must be served as-is, not redirected to the login page.
+    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|avif|ico|txt)$).*)",
   ],
 };

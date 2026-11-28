@@ -9,11 +9,14 @@ import {
   type Platform,
 } from "@/lib/platforms";
 import { isComposioConfigured, serverEnv } from "@/lib/env";
+import { isTokenVaultConfigured } from "@/lib/token-vault";
+import { threadsCredentials, threadsRedirectUri } from "@/lib/threads";
+import { tiktokCredentials, tiktokRedirectUri } from "@/lib/tiktok";
 import { PageHeader, SectionHeading } from "@/components/page-header";
 import { PlatformIcon } from "@/components/platform-badge";
 import { CapabilityPill } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
-import { CUSTOM_OAUTH_REDIRECT_URI, listAuthConfigs } from "@/lib/composio";
+import { listAuthConfigs } from "@/lib/composio";
 import { connectPlatform } from "../../actions/connections";
 
 export const metadata: Metadata = { title: "Connect an account" };
@@ -21,6 +24,24 @@ export const dynamic = "force-dynamic";
 
 const ERROR_COPY: Record<string, string> = {
   composio_missing: "COMPOSIO_API_KEY is missing, so no OAuth flow can start.",
+  threads_credentials:
+    "THREADS_CLIENT_ID and THREADS_CLIENT_SECRET are missing, so the Threads consent screen cannot start.",
+  tiktok_credentials:
+    "TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET are missing, so the TikTok consent screen cannot start.",
+  tiktok_state:
+    "That TikTok authorization did not come from this app (the signed state was missing or expired). Press Connect again.",
+  tiktok_https:
+    "TikTok only accepts an HTTPS callback, so its consent screen cannot start from http://localhost. Open the deployed app (or set TIKTOK_REDIRECT_URI to the deployed /api/tiktok/callback) and press Connect there.",
+  tiktok_denied: "TikTok authorization was cancelled before the permissions were granted.",
+  tiktok_profile: "TikTok authorized the app but did not return an open id. Try again.",
+  token_vault_missing:
+    "Threads tokens are encrypted with a key derived from INTERNAL_JOB_SECRET. Set that variable before connecting Threads.",
+  threads_https:
+    "The Threads callback is pinned to a different host than this one, so the flow cannot finish here. Open the deployed app (or unset THREADS_REDIRECT_URI to use this host's /api/threads/callback) and press Connect there.",
+  threads_state:
+    "That Threads authorization did not come from this app (the signed state was missing or expired). Press Connect again.",
+  threads_denied: "Threads authorization was cancelled before the permissions were granted.",
+  threads_profile: "Threads authorized the app but did not return a profile id. Try again.",
   no_auth_config:
     "Composio has no auth config for this toolkit in the project the app's COMPOSIO_API_KEY belongs to, and no app credentials were found to create one. Either add THREADS_CLIENT_ID/THREADS_CLIENT_SECRET (or TIKTOK_*) to the environment, or create the auth config in that same Composio project (Auth configs → new → OAuth2 with your own credentials), then press Connect.",
   link_failed: "Composio could not create the authorization link. Check the project API key and toolkit status.",
@@ -34,16 +55,17 @@ const SETUP_GUIDES: Record<
   tiktok: {
     developerUrl: "https://developers.tiktok.com",
     developerLabel: "developers.tiktok.com",
-    scopes: ["user.info.basic", "video.upload", "video.publish"],
+    scopes: ["user.info.basic", "video.publish"],
     steps: [
-                    <>Create an app and add <strong className="font-medium text-foreground">Login Kit</strong> plus{" "}
+      <>Create an app and add <strong className="font-medium text-foreground">Login Kit</strong> plus{" "}
         <strong className="font-medium text-foreground">Content Posting API</strong>.</>,
       <>Add the scopes listed below to the app.</>,
       <>Allow-list the redirect URI below (TikTok only accepts HTTPS), then set{" "}
-        <code className="font-mono text-[11px]">TIKTOK_CLIENT_ID</code> and{" "}
+        <code className="font-mono text-[11px]">TIKTOK_CLIENT_KEY</code> and{" "}
         <code className="font-mono text-[11px]">TIKTOK_CLIENT_SECRET</code> in the environment.</>,
     ],
-    caveat: "Direct Post needs an app audit. Until it passes, publishes land in the creator's TikTok inbox as drafts — SOCIALIQ reports that instead of claiming a direct post.",
+    caveat:
+      "SchedulAl runs this OAuth flow itself (TikTok wants client_key, which the Composio flow does not send) and keeps both tokens encrypted. Direct Post still needs an app audit; until it passes TikTok rejects the publish and that error is shown verbatim.",
   },
   threads: {
     developerUrl: "https://developers.facebook.com/apps",
@@ -52,11 +74,12 @@ const SETUP_GUIDES: Record<
     steps: [
       <>Create a Meta app and add the <strong className="font-medium text-foreground">Threads API</strong> use case.</>,
       <>Copy the Threads App ID and App Secret from the Threads API settings.</>,
-      <>Allow-list the redirect URI below in the Meta app, then set{" "}
+      <>Allow-list the Threads callback URI below in the Meta app, then set{" "}
         <code className="font-mono text-[11px]">THREADS_CLIENT_ID</code> and{" "}
         <code className="font-mono text-[11px]">THREADS_CLIENT_SECRET</code> in the environment.</>,
     ],
-    caveat: "While the Meta app is in development mode, only accounts added as testers can authorize it.",
+    caveat:
+      "SchedulAl runs this OAuth flow itself and keeps the token encrypted, so Threads does not need a Composio auth config. While the Meta app is in development mode, only accounts added as testers can authorize it.",
   },
 };
 
@@ -124,6 +147,12 @@ export default async function ConnectPage({
   searchParams: Promise<{ error?: string; platform?: string }>;
 }) {
   const params = await searchParams;
+  // Threads is connected by this app, so its readiness is the app credentials
+  // plus a token vault, not a Composio auth config.
+  const threadsReady = Boolean(threadsCredentials()) && isTokenVaultConfigured();
+  const threadsCallback = threadsRedirectUri(serverEnv.appUrl);
+  const tiktokReady = Boolean(tiktokCredentials()) && isTokenVaultConfigured();
+  const tiktokCallback = tiktokRedirectUri(serverEnv.appUrl);
 
   // Live state from Composio: a toolkit with no auth config cannot start OAuth, so
   // the card says so instead of offering a button that is guaranteed to fail.
@@ -232,6 +261,12 @@ export default async function ConnectPage({
         {PLATFORM_LIST.map((platform) => {
           const needsOwnApp = COMPOSIO_NEEDS_OWN_OAUTH.includes(platform.key);
           const ready = authConfigReady[platform.key];
+          // Threads and TikTok run their consent screens from this app, so their
+          // readiness is app credentials plus the token vault, not Composio.
+          const nativeConnect = platform.key === "threads" || platform.key === "tiktok";
+          const nativeReady = platform.key === "threads" ? threadsReady : tiktokReady;
+          const connectionReady = nativeConnect ? nativeReady : ready;
+          const showReadiness = nativeConnect || isComposioConfigured;
           return (
           <article
             key={platform.key}
@@ -245,29 +280,41 @@ export default async function ConnectPage({
                 <p className="text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
                   {platform.organization} · {platform.tagline}
                 </p>
-                {isComposioConfigured && (
+                {showReadiness && (
                   <p
                     className={
-                      ready
+                      connectionReady
                         ? "mt-1.5 inline-flex items-center gap-1 text-[10.5px] font-medium text-[var(--success-ink)]"
                         : "mt-1.5 inline-flex items-center gap-1 text-[10.5px] font-medium text-[var(--warn-ink)]"
                     }
                   >
                     <span className="size-1.5 rounded-full bg-current" aria-hidden />
-                    {ready
-                      ? "Auth config ready"
-                      : needsOwnApp
-                        ? "No auth config in Composio"
-                        : "No auth config yet"}
+                    {nativeConnect
+                      ? connectionReady
+                        ? "OAuth app ready"
+                        : `${platform.label} app credentials missing`
+                      : connectionReady
+                        ? "Auth config ready"
+                        : needsOwnApp
+                          ? "No auth config in Composio"
+                          : "No auth config yet"}
                   </p>
                 )}
               </div>
-              <form action={connectPlatform}>
-                <input type="hidden" name="platform" value={platform.key} />
-                <Button type="submit" size="lg" disabled={!isComposioConfigured}>
-                  Connect
-                </Button>
-              </form>
+              {nativeConnect ? (
+                <form action={`/api/${platform.key}/connect`} method="get">
+                  <Button type="submit" size="lg" disabled={!nativeReady}>
+                    Connect
+                  </Button>
+                </form>
+              ) : (
+                <form action={connectPlatform}>
+                  <input type="hidden" name="platform" value={platform.key} />
+                  <Button type="submit" size="lg" disabled={!isComposioConfigured}>
+                    Connect
+                  </Button>
+                </form>
+              )}
             </div>
 
             <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-2.5 border-t border-border pt-3 xl:grid-cols-4">
@@ -318,7 +365,15 @@ export default async function ConnectPage({
               <p className="text-[11.5px] leading-relaxed text-muted-foreground">
                 {platform.notes[0]}
               </p>
-              {needsOwnApp && !ready && isComposioConfigured ? (
+              {nativeConnect ? (
+                !nativeReady ? (
+                  <p className="mt-2 rounded-md bg-[var(--warn-soft)] px-2 py-1.5 text-[11px] leading-relaxed text-[var(--warn-ink)]">
+                    Set {platform.key === "threads" ? "THREADS_CLIENT_ID and THREADS_CLIENT_SECRET" : "TIKTOK_CLIENT_KEY and TIKTOK_CLIENT_SECRET"}{" "}
+                    (plus INTERNAL_JOB_SECRET for the encrypted token store) to enable the{" "}
+                    {platform.label} consent screen.
+                  </p>
+                ) : null
+              ) : needsOwnApp && !ready && isComposioConfigured ? (
                 <a
                   href="#provider-setup"
                   className="mt-2 flex items-center justify-between gap-2 rounded-md bg-[var(--warn-soft)] px-2 py-1.5 text-[11px] leading-relaxed text-[var(--warn-ink)]"
@@ -344,21 +399,30 @@ export default async function ConnectPage({
       <section id="provider-setup" className="mt-8 scroll-mt-24">
         <SectionHeading
           title="Your TikTok and Threads OAuth app"
-          description="Composio has no managed app for these two networks, so they connect through an OAuth app you register once in the provider's portal."
+          description="Neither network has a Composio-managed app, and both run their OAuth screen from this app. Register one app in each portal; the tokens are stored here, encrypted."
         />
         <div className="grid gap-3 lg:grid-cols-2">
           <SetupCard platform="tiktok" />
           <SetupCard platform="threads" />
         </div>
         <p className="mt-3 text-[11.5px] leading-relaxed text-muted-foreground">
-          Redirect URI to allow-list in the app and on the Composio auth config:{" "}
+          TikTok redirect URI to allow-list in the TikTok app:{" "}
           <code className="break-all rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10.5px]">
-            {CUSTOM_OAUTH_REDIRECT_URI}
+            {tiktokCallback}
           </code>
         </p>
         <p className="mt-2 text-[11.5px] leading-relaxed text-muted-foreground">
-          Credentials live in Composio, never in SchedulAl. Once the auth config exists, the card
-          above shows Connect and runs the provider&apos;s own OAuth screen like every other network.
+          Threads redirect URI to allow-list in the Meta app:{" "}
+          <code className="break-all rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10.5px]">
+            {threadsCallback}
+          </code>{" "}
+          (set <code className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10.5px]">THREADS_REDIRECT_URI</code>{" "}
+          or <code className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[10.5px]">TIKTOK_REDIRECT_URI</code>{" "}
+          when the deployment host differs from where the app is reached).
+        </p>
+        <p className="mt-2 text-[11.5px] leading-relaxed text-muted-foreground">
+          No Composio auth config is needed for either network: SchedulAl runs both consent screens
+          and stores the tokens encrypted with a key that never leaves the server.
         </p>
         <p className="mt-2 text-[11.5px] leading-relaxed text-muted-foreground">
           This app talks to one Composio project: the one whose API key ends in{" "}

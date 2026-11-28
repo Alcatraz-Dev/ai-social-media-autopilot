@@ -1,0 +1,1 @@
+ALTER TABLE "social_connections" ADD COLUMN "refresh_token_cipher" text;

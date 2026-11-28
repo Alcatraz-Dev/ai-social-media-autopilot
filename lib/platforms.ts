@@ -344,7 +344,7 @@ export const PLATFORM_SPECS: Record<Platform, PlatformSpec> = {
       like: null,
     },
     notes: [
-      "WhatsApp has no feed: each publish is a Cloud API message, so save a recipient number and the sender phone_number_id on the WhatsApp card in Accounts and the post is sent there.",
+      "WhatsApp has no feed: each publish is a Cloud API message. Save the recipient number under Message settings on the WhatsApp card in Accounts and the post is sent there; the sender's phone_number_id is discovered from the business account.",
       "Outside the 24-hour customer service window, outbound text must use a template Meta has already approved — set the template name and language on the same card.",
       "One media file per message, captions capped at 1024 characters, and hashtags are not a WhatsApp convention.",
     ],

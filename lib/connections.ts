@@ -75,6 +75,17 @@ export async function reconcileConnections(params: {
   const now = new Date();
 
   for (const [platform, grants] of byPlatform) {
+    // A row that holds its own sealed grant (Threads, TikTok) is this app's
+    // connection, not Composio's. Composio still lists the abandoned link from
+    // before the native flow, so syncing would demote a working grant to
+    // "pending" — skip those platforms entirely.
+    const heldHere = rows.some(
+      (row) =>
+        row.platform === platform &&
+        (row.accessTokenCipher !== null || row.metadata?.authMode === "native"),
+    );
+    if (heldHere) continue;
+
     const grant = pickGrant(grants);
     const status = connectionStatusFromComposio(grant.status);
     const existing = rows.filter((row) => row.platform === platform);

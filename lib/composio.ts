@@ -225,7 +225,9 @@ export function ownAppCredentials(
 ): { clientId: string; clientSecret: string } | null {
   const prefix = OWN_APP_ENV_PREFIX[toolkitSlug];
   if (!prefix) return null;
-  const clientId = process.env[`${prefix}_CLIENT_ID`]?.trim();
+  // TikTok names its client id a "client key"; accept either spelling.
+  const clientId =
+    process.env[`${prefix}_CLIENT_ID`]?.trim() || process.env[`${prefix}_CLIENT_KEY`]?.trim();
   const clientSecret = process.env[`${prefix}_CLIENT_SECRET`]?.trim();
   return clientId && clientSecret ? { clientId, clientSecret } : null;
 }
