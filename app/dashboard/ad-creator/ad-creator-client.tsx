@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Check, Loader2, Sparkles, Wand2 } from "lucide-react";
+import { ArrowRight, Check, LayoutTemplate, Loader2, Search, Sparkles, Star, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
@@ -11,12 +11,26 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PlatformIcon } from "@/components/platform-badge";
 import { PLATFORM_LIST } from "@/lib/platforms";
-import { buildAdProject, requestAdConcepts } from "@/app/dashboard/actions/studio";
+import {
+  buildAdProject,
+  createStudioProject,
+  requestAdConcepts,
+} from "@/app/dashboard/actions/studio";
 import type { AdConcept } from "@/lib/studio/ai";
 import { defaultAdCanvas } from "@/lib/studio/compose";
+import { AD_TEMPLATES, adLayoutToVideo, type AdTemplate } from "@/lib/studio/template-catalog";
+import { TemplatePreview } from "@/components/studio/template-preview";
+import { useTemplateUsage } from "@/lib/studio/template-usage";
 import type { StudioMediaAsset } from "@/components/studio/media-panel";
 
 const OBJECTIVES = ["Sales", "Awareness", "Launch", "Retention", "Lead generation"];
+
+const LAYOUT_OBJECTIVES: readonly string[] = [
+  "All",
+  "Saved",
+  "Recent",
+  ...Array.from(new Set(AD_TEMPLATES.map((template) => template.objective))),
+];
 
 export function AdCreatorClient({
   media,
@@ -42,8 +56,53 @@ export function AdCreatorClient({
   const [selected, setSelected] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [building, setBuilding] = useState(false);
+  const [creating, setCreating] = useState<string | null>(null);
+  const [tab, setTab] = useState<"concepts" | "templates">("concepts");
   const [error, setError] = useState<string | null>(null);
+  const [layoutQuery, setLayoutQuery] = useState("");
+  const [layoutObjective, setLayoutObjective] = useState("All");
+  // 56 layouts is a catalog, not a screen — mount a few rows at a time.
+  const [layoutLimit, setLayoutLimit] = useState(12);
   const canvas = defaultAdCanvas(format, platform);
+  const { saved, recent, toggleSaved, markUsed } = useTemplateUsage();
+
+  const layoutQueryText = layoutQuery.trim().toLowerCase();
+  const savedSet = useMemo(() => new Set(saved), [saved]);
+  const savedRank = useMemo(() => new Map(saved.map((id, index) => [id, index])), [saved]);
+  const recentRank = useMemo(() => new Map(recent.map((id, index) => [id, index])), [recent]);
+
+  const visibleLayouts = AD_TEMPLATES.filter((template) => {
+    const matchesObjective =
+      layoutObjective === "All"
+        ? true
+        : layoutObjective === "Saved"
+          ? savedSet.has(template.id)
+          : layoutObjective === "Recent"
+            ? recentRank.has(template.id)
+            : template.objective === layoutObjective;
+    const matchesQuery =
+      layoutQueryText.length === 0 ||
+      `${template.name} ${template.hint} ${template.objective}`
+        .toLowerCase()
+        .includes(layoutQueryText);
+    return matchesObjective && matchesQuery;
+  }).sort((a, b) => {
+    if (layoutObjective === "Recent") {
+      return (recentRank.get(a.id) ?? 0) - (recentRank.get(b.id) ?? 0);
+    }
+    if (layoutObjective !== "All") return 0;
+    // On the unfiltered gallery, favourites lead: saved (newest first), then recent.
+    const weight = (id: string) => {
+      const savedAt = savedRank.get(id);
+      if (savedAt !== undefined) return savedAt;
+      const recentAt = recentRank.get(id);
+      if (recentAt !== undefined) return 100 + recentAt;
+      return 1000;
+    };
+    return weight(a.id) - weight(b.id);
+  });
+  const shownLayouts = visibleLayouts.slice(0, layoutLimit);
+  const remainingLayouts = visibleLayouts.length - shownLayouts.length;
 
   const generate = async () => {
     setLoading(true);
@@ -68,6 +127,32 @@ export function AdCreatorClient({
       setSelected(0);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const openTemplate = async (template: AdTemplate) => {
+    setCreating(template.id);
+    try {
+      // Same layout, two formats: a still canvas, or the same layers replayed
+      // as a timed animation on the video track.
+      const layout = template.build({
+        canvas: defaultAdCanvas(format, platform),
+        businessName: brandName,
+      });
+      const document = format === "video" ? adLayoutToVideo(layout) : layout;
+      const result = await createStudioProject({
+        kind: format,
+        name: template.name,
+        source: "template",
+        document,
+      });
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      router.push(`/dashboard/${format === "video" ? "video-studio" : "post-studio"}/${result.id}`);
+    } finally {
+      setCreating(null);
     }
   };
 
@@ -316,19 +401,179 @@ export function AdCreatorClient({
       </div>
 
       <div className="min-w-0">
-        <div className="mb-2 flex items-center justify-between gap-3 border-b border-border pb-2">
-          <p className="label-caps flex items-center gap-2">
-            <span className="numeral text-[10px] text-muted-foreground/60">02</span> Concepts
-            {concepts.length > 0 && (
-              <span className="numeral normal-case tracking-normal text-muted-foreground">
-                {concepts.length}
-              </span>
-            )}
-          </p>
-          <p className="truncate text-[10px] text-muted-foreground">{model ?? "Awaiting a brief"}</p>
-        </div>
+                  <div className="mb-2 flex items-center justify-between gap-3 border-b border-border pb-2">
+            <div className="flex items-center gap-1">
+              <span className="numeral mr-1 text-[10px] text-muted-foreground/60">02</span>
+              {(
+                [
+                  ["concepts", "Concepts", Sparkles],
+                  ["templates", "Layouts", LayoutTemplate],
+                ] as const
+              ).map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setTab(id)}
+                  aria-pressed={tab === id}
+                  className={cn(
+                    "inline-flex h-6 items-center gap-1.5 rounded px-2 text-[10.5px] transition-colors",
+                    tab === id
+                      ? "bg-muted font-medium text-foreground"
+                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-3" aria-hidden />
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="truncate text-[10px] text-muted-foreground">
+              {tab === "templates"
+                ? `${visibleLayouts.length} of ${AD_TEMPLATES.length} layouts`
+                : model ?? "Awaiting a brief"}
+            </p>
+          </div>
 
-        {concepts.length === 0 ? (
+          {tab === "templates" ? (
+            <div className="space-y-2.5">
+              <p className="rounded border border-border bg-card px-2.5 py-2 text-[10.5px] leading-relaxed text-muted-foreground">
+                Layouts are starting points, not AI output: every element opens editable, and the copy
+                only says where a line goes. {format === "video"
+                  ? "In video format the same layers are replayed as a timed animation."
+                  : "Open one as a post canvas, or switch to video to animate it."}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search
+                    className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden
+                  />
+                  <input
+                    value={layoutQuery}
+                    onChange={(event) => {
+                      setLayoutQuery(event.target.value);
+                      setLayoutLimit(12);
+                    }}
+                    placeholder="Search layouts"
+                    aria-label="Search ad layouts"
+                    className="h-7 w-full rounded border border-input bg-transparent pl-7 pr-2 text-[11px] outline-none transition-colors focus-visible:border-ring"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1" role="group" aria-label="Layout objective">
+                {LAYOUT_OBJECTIVES.map((objective) => (
+                  <button
+                    key={objective}
+                    type="button"
+                    onClick={() => {
+                      setLayoutObjective(objective);
+                      setLayoutLimit(12);
+                    }}
+                    aria-pressed={layoutObjective === objective}
+                    className={cn(
+                      "rounded-full border px-2 py-0.5 text-[10px] transition-colors",
+                      layoutObjective === objective
+                        ? "border-foreground/25 bg-muted font-medium text-foreground"
+                        : "border-border text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                    )}
+                  >
+                    {objective}
+                  </button>
+                ))}
+              </div>
+
+              {layoutObjective === "All" && (saved.length > 0 || recent.length > 0) && (
+                <p className="text-[10px] text-muted-foreground">
+                  {saved.length > 0
+                    ? "Saved layouts are pinned to the top of the grid."
+                    : "Recently used layouts come first."}
+                </p>
+              )}
+
+              <div className="grid gap-2.5 sm:grid-cols-2">
+                {shownLayouts.map((template) => {
+                  const preview = template.build({ canvas, businessName: brandName });
+                  const isSaved = savedSet.has(template.id);
+                  return (
+                    <article key={template.id} className="surface overflow-hidden">
+                      <TemplatePreview
+                        canvas={preview.canvas}
+                        elements={preview.elements}
+                        label={`${template.name} preview`}
+                        className="aspect-[4/3] border-b border-border"
+                      />
+                      <div className="p-2.5">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <p className="text-[12px] font-medium">{template.name}</p>
+                          <span className="flex shrink-0 items-center gap-1">
+                            <span className="text-[9px] uppercase tracking-[0.1em] text-muted-foreground">
+                              {template.objective}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => toggleSaved(template.id)}
+                              aria-label={
+                                isSaved ? `Remove ${template.name} from saved` : `Save ${template.name}`
+                              }
+                              aria-pressed={isSaved}
+                              className={cn(
+                                "rounded p-0.5 transition-colors",
+                                isSaved
+                                  ? "text-[var(--warn-ink)]"
+                                  : "text-muted-foreground hover:text-foreground",
+                              )}
+                            >
+                              <Star className={cn("size-3", isSaved && "fill-current")} aria-hidden />
+                            </button>
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[10.5px] leading-snug text-muted-foreground">
+                          {template.hint}
+                        </p>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="mt-2 w-full"
+                          onClick={() => {
+                            markUsed(template.id);
+                            void openTemplate(template);
+                          }}
+                          disabled={creating === template.id}
+                        >
+                          {creating === template.id ? (
+                            <Loader2 className="size-3 animate-spin" aria-hidden />
+                          ) : (
+                            <ArrowRight className="size-3" aria-hidden />
+                          )}
+                          {format === "image" ? "Open layout" : "Open as video"}
+                        </Button>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+              {remainingLayouts > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setLayoutLimit((current) => current + 12)}
+                  className="w-full rounded-lg border border-dashed border-border px-3 py-2.5 text-[10.5px] text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+                >
+                  Show 12 more · {remainingLayouts} left
+                </button>
+              )}
+              {visibleLayouts.length === 0 && (
+                <div className="rounded-lg border border-dashed border-border p-4 text-center">
+                  <p className="text-[12px] font-medium">No layouts match</p>
+                  <p className="mt-1 text-[10.5px] leading-relaxed text-muted-foreground">
+                    Try another word, or switch the objective back to All.
+                  </p>
+                </div>
+              )}
+            </div>
+          ) : concepts.length === 0 ? (
           <div className="overflow-hidden rounded-xl border border-dashed border-border bg-card/40">
             <div className="px-6 py-12 text-center">
               <Wand2 className="mx-auto size-5 text-muted-foreground" aria-hidden />

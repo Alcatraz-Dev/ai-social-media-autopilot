@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowUpRight,
   Copy,
   Film,
@@ -18,10 +19,20 @@ import { toast } from "sonner";
 import { cn } from "cn";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { TemplatePreview } from "@/components/studio/template-preview";
+import { IMAGE_TEMPLATES, VIDEO_TEMPLATES } from "@/lib/studio/template-catalog";
+import { useTemplateUsage } from "@/lib/studio/template-usage";
+import {
   createStudioProject,
   deleteStudioProject,
   duplicateStudioProject,
 } from "@/app/dashboard/actions/studio";
+import { documentIssues } from "@/lib/studio/quality";
 import {
   createImageDocument,
   createVideoDocument,
@@ -140,14 +151,24 @@ function ProjectVideoPreview({ url }: { url: string }) {
 function details(project: StudioProjectRow) {
   const document = project.document as unknown as StudioDocument;
   if (!document || !document.kind) {
-    return { size: "—", extra: "Empty composition", duration: null as number | null, layers: 0 };
+    return {
+      size: "—",
+      extra: "Empty composition",
+      duration: null as number | null,
+      layers: 0,
+      warnings: 0,
+    };
   }
+  // The same checks the editor panel runs, so a bad layer is visible before the
+  // project is opened rather than after.
+  const warnings = documentIssues(document).length;
   if (document.kind === "image") {
     return {
       size: `${document.canvas.width}×${document.canvas.height}`,
       extra: `${document.elements.length} layer${document.elements.length === 1 ? "" : "s"}`,
       duration: null,
       layers: document.elements.length,
+      warnings,
     };
   }
   return {
@@ -155,6 +176,7 @@ function details(project: StudioProjectRow) {
     extra: `${document.clips.length} clip${document.clips.length === 1 ? "" : "s"}`,
     duration: document.duration,
     layers: document.clips.length,
+    warnings,
   };
 }
 
@@ -177,6 +199,52 @@ export function ProjectList({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const { saved, recent } = useTemplateUsage();
+
+  const templatePool = kind === "video" ? VIDEO_TEMPLATES : IMAGE_TEMPLATES;
+  const defaultCanvas =
+    kind === "video"
+      ? {
+          width: DEFAULT_VIDEO_CANVAS.width,
+          height: DEFAULT_VIDEO_CANVAS.height,
+          background: "#101014",
+        }
+      : {
+          width: DEFAULT_IMAGE_CANVAS.width,
+          height: DEFAULT_IMAGE_CANVAS.height,
+          background: "#f6f2ea",
+        };
+
+  // Saved first, then recently used, without duplicates.
+  const quickPicks = Array.from(new Set([...saved, ...recent]))
+    .flatMap((id) => {
+      const found = templatePool.find((template) => template.id === id);
+      return found ? [found] : [];
+    })
+    .slice(0, 6);
+
+  const createFromTemplate = async (templateId: string) => {
+    const template = templatePool.find((entry) => entry.id === templateId);
+    if (!template) return;
+    setBusy(`template:${templateId}`);
+    try {
+      const result = await createStudioProject({
+        kind,
+        name: template.name.slice(0, 120),
+        source: "template",
+        document: template.build({ canvas: defaultCanvas, businessName: "" }),
+      });
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      setPickerOpen(false);
+      router.push(`/dashboard/${kind === "video" ? "video-studio" : "post-studio"}/${result.id}`);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const create = async () => {
     setBusy("new");
@@ -241,14 +309,19 @@ export function ProjectList({
             · autosaved
           </span>
         </div>
-        <Button size="sm" onClick={() => void create()} disabled={busy === "new"}>
-          {busy === "new" ? (
-            <Loader2 className="size-3 animate-spin" aria-hidden />
-          ) : (
-            <Plus className="size-3" aria-hidden />
-          )}
-          New {kind === "video" ? "video" : "graphic"}
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setPickerOpen(true)}>
+            <Sparkles className="size-3" aria-hidden /> From template
+          </Button>
+          <Button size="sm" onClick={() => void create()} disabled={busy === "new"}>
+            {busy === "new" ? (
+              <Loader2 className="size-3 animate-spin" aria-hidden />
+            ) : (
+              <Plus className="size-3" aria-hidden />
+            )}
+            New {kind === "video" ? "video" : "graphic"}
+          </Button>
+        </div>
       </div>
 
       {projects.length === 0 ? (
@@ -324,6 +397,16 @@ export function ProjectList({
                       )}
                     </span>
 
+                    {meta.warnings > 0 && (
+                      <span
+                        className="absolute bottom-2 left-2 inline-flex items-center gap-1 rounded-full border border-border bg-background/90 px-1.5 py-0.5 text-[9.5px] font-medium text-muted-foreground backdrop-blur"
+                        title={`${meta.warnings} design ${meta.warnings === 1 ? "warning" : "warnings"}`}
+                      >
+                        <AlertTriangle className="size-2.5" aria-hidden />
+                        {meta.warnings}
+                      </span>
+                    )}
+
                     {meta.duration !== null && (
                       <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-foreground/85 px-1.5 py-0.5 text-[9.5px] font-medium text-background numeral backdrop-blur">
                         <Play className="size-2 fill-current" aria-hidden />
@@ -380,6 +463,48 @@ export function ProjectList({
           })}
         </ul>
       )}
+
+      <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Start from a saved template</DialogTitle>
+          </DialogHeader>
+          {quickPicks.length === 0 ? (
+            <p className="text-[12px] leading-relaxed text-muted-foreground">
+              Nothing saved or used yet. Open a {kind === "video" ? "video" : "graphic"} project, tap
+              the star on a template in the gallery, and it will appear here.
+            </p>
+          ) : (
+            <ul className="grid grid-cols-2 gap-2">
+              {quickPicks.map((template) => {
+                const built = template.build({ canvas: defaultCanvas, businessName: "" });
+                const isVideoTemplate = "previewTime" in template;
+                return (
+                  <li key={template.id}>
+                    <button
+                      type="button"
+                      onClick={() => void createFromTemplate(template.id)}
+                      disabled={busy === `template:${template.id}`}
+                      className="w-full overflow-hidden rounded-lg border border-border text-left transition-colors hover:border-foreground/25 disabled:opacity-60"
+                    >
+                      <TemplatePreview
+                        canvas={built.canvas}
+                        elements={built.kind === "image" ? built.elements : built.clips}
+                        time={isVideoTemplate ? template.previewTime : undefined}
+                        label={`${template.name} preview`}
+                        className="aspect-[4/3] border-b border-border"
+                      />
+                      <span className="block px-2 py-1.5 text-[11px] font-medium">
+                        {template.name}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

@@ -39,6 +39,16 @@ const PLAN_SYSTEM = [
   "Every operation must be one of: aspect, trim, text.",
   "Text operations become editable text clips. Use short, specific copy taken from the user's brief; never invent prices, claims, statistics or product features.",
   "Prefer 3-7 operations. Keep overlays inside the timeline: start + duration must not exceed the project duration.",
+  "",
+  "Art direction (follow all of it):",
+  "- Structure: hook in the first 1.2s, then one idea per overlay, then a single action. Do not open with a logo or a greeting.",
+  "- Copy length: a title is at most 6 words, a highlight at most 8, a lower-third is a name and role, a CTA is a verb and an object. No filler like 'elevate', 'unlock', 'take it to the next level'.",
+  "- Specificity: prefer the concrete noun, number or situation from the brief over an abstract benefit. If the brief gives no proof, write a promise the footage can actually show.",
+  "- Timing: each text beat holds 1.6-3.5s. Never overlap two text operations on the same window; leave at least 0.3s of clean footage between them.",
+  "- Frame safety: keep copy in the central 80% of the frame; platform UI covers the edges, especially on 9:16.",
+  "- Contrast: light text for dark footage, dark text on light footage. When the footage is busy or unknown, choose a role whose style includes a solid chip (lower-third, caption, cta).",
+  "- Motion is punctuation, not decoration: fade/fade-up for entrances, typewriter or kinetic for exactly one hero line, lower-third for context, pop for the CTA. Use 'none' when stillness is stronger.",
+  "- Hierarchy: one title per video. Everything after the title exists to make the CTA believable.",
 ].join("\n");
 
 export async function planVideoEdit(input: {
@@ -132,6 +142,16 @@ export async function generateAdConcepts(input: {
     "Return JSON only.",
     "Ground every claim in the provided product description and verified facts. Never invent statistics, guarantees, awards, prices or reviews.",
     "Beats are on-screen text beats for a short ad, in order. Keep each under 9 words.",
+    "",
+    "Structure and art direction (follow all of it):",
+    "- Pick one framework for the whole concept and keep the beats in that order: Sales = problem → turn → proof → offer → action. Awareness = tension → insight → payoff. Launch = what is new → why it is different → when. Retention = outcome already achieved → next step. Lead generation = question the buyer is asking → answer → low-friction action.",
+    "- The hook is the only large text in the composition. Beats are supporting evidence, not more headlines.",
+    "- Exactly one CTA, written as a verb plus an object. No second ask anywhere in the beats or caption.",
+    "- Hooks must be specific and true. Name the situation, the customer, the object or the outcome. Banned: 'elevate', 'unlock', 'game-changer', 'revolutionary', 'in today's world', rhetorical questions with no product in them, and all emoji.",
+    "- Each beat is text that fits one line on a phone at 9:16: max 7 words, no punctuation gymnastics, no hashtags inside beats.",
+    "- visualStyle must describe the composition rather than a mood: layout archetype (offer card, proof stack, bold claim, feature rows, testimonial, before/after), palette, type treatment and where the single focal point sits. 'Clean and modern' is not a description.",
+    "- caption opens with a standalone first line that makes sense without the image, then earns the click. Do not paste the hook verbatim.",
+    "- If the brief is thin, write a smaller honest ad instead of filling gaps with invented specifics.",
   ].join("\n");
 
   const prompt = [

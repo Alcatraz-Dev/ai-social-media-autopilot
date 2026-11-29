@@ -1,8 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Film, Image as ImageIcon, Loader2, Plus, Upload } from "lucide-react";
+import { Film, Image as ImageIcon, Loader2, Plus, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
+import { deleteMediaAsset } from "@/app/dashboard/actions/media";
 
 export interface StudioMediaAsset {
   id: string;
@@ -19,17 +20,21 @@ export function MediaPanel({
   assets,
   onUploaded,
   onInsert,
+  onDeleted,
   insertLabel = "Add",
   filter,
 }: {
   assets: StudioMediaAsset[];
   onUploaded: (asset: StudioMediaAsset) => void;
   onInsert: (asset: StudioMediaAsset) => void;
+  /** Called after the file is removed so the parent can drop it from state. */
+  onDeleted?: (id: string) => void;
   insertLabel?: string;
   filter?: "image" | "video";
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const list = filter ? assets.filter((asset) => asset.kind === filter) : assets;
 
   const upload = async (files: FileList | null) => {
@@ -54,6 +59,28 @@ export function MediaPanel({
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = "";
+    }
+  };
+
+  const remove = async (asset: StudioMediaAsset) => {
+    if (
+      !window.confirm(
+        `Delete “${asset.filename}”? It is removed from the library and storage. Compositions that already use it keep their layer, but the image will stop loading.`,
+      )
+    ) {
+      return;
+    }
+    setDeleting(asset.id);
+    try {
+      const result = await deleteMediaAsset(asset.id);
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      onDeleted?.(asset.id);
+      toast.success(`${asset.filename} deleted`);
+    } finally {
+      setDeleting(null);
     }
   };
 
@@ -113,6 +140,20 @@ export function MediaPanel({
                       )}
                     </span>
                   </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void remove(asset)}
+                  disabled={deleting === asset.id}
+                  aria-label={`Delete ${asset.filename}`}
+                  title="Delete file"
+                  className="absolute right-1 top-1 z-10 flex size-5 items-center justify-center rounded bg-black/60 text-white opacity-0 transition-opacity hover:bg-black/85 focus-visible:opacity-100 disabled:opacity-100 group-hover:opacity-100"
+                >
+                  {deleting === asset.id ? (
+                    <Loader2 className="size-2.5 animate-spin" aria-hidden />
+                  ) : (
+                    <Trash2 className="size-2.5" aria-hidden />
+                  )}
                 </button>
                 <span className="mt-0.5 flex items-center justify-between gap-1">
                   <span className="min-w-0 flex-1 truncate text-[9.5px] text-muted-foreground">

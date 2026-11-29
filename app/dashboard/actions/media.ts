@@ -11,3 +11,16 @@ export async function deleteMedia(formData: FormData) {
   revalidatePath("/dashboard/media");
   revalidatePath("/dashboard/publisher");
 }
+
+/** Programmatic delete so the studio panels can remove a file without a form. */
+export async function deleteMediaAsset(id: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!id) return { ok: false, error: "That file could not be found." };
+  const { workspace } = await requireWorkspace();
+  const removed = await removeMediaAsset(id, workspace.id);
+  if (!removed) return { ok: false, error: "That file no longer exists." };
+  revalidatePath("/dashboard/media");
+  revalidatePath("/dashboard/publisher");
+  revalidatePath("/dashboard/video-studio");
+  revalidatePath("/dashboard/post-studio");
+  return { ok: true };
+}

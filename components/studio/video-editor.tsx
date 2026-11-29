@@ -1,20 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
   Copy,
   Images,
+  LayoutTemplate,
   Loader2,
   Pause,
   Play,
   Plus,
   Redo2,
   Scissors,
+  Search,
   SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   Type,
   Undo2,
   Upload,
@@ -25,6 +28,9 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
+import { VIDEO_TEMPLATES } from "@/lib/studio/template-catalog";
+import { useTemplateUsage } from "@/lib/studio/template-usage";
+import { TemplatePreview } from "@/components/studio/template-preview";
 import { useStudioHistory } from "@/hooks/use-studio-history";
 import { applyEditPlan } from "@/lib/studio/compose";
 import type { EditPlan } from "@/lib/studio/ai";
@@ -41,6 +47,7 @@ import {
 import { AiAssistant } from "@/components/studio/ai-assistant";
 import { ExportDialog } from "@/components/studio/export-dialog";
 import { Inspector } from "@/components/studio/inspector";
+import { DesignWarnings } from "@/components/studio/design-warnings";
 import { MediaPanel, type StudioMediaAsset } from "@/components/studio/media-panel";
 import { StudioStage } from "@/components/studio/stage";
 import { Timeline } from "@/components/studio/timeline";
@@ -179,18 +186,37 @@ function BaseLayer({
   );
 }
 
+const VIDEO_TEMPLATE_CATEGORIES: readonly string[] = [
+  "All",
+  "Saved",
+  "Recent",
+  ...Array.from(new Set(VIDEO_TEMPLATES.map((template) => template.category))),
+];
+
+/** Length buckets, so a 12s story and a 6s title card are not one list. */
+const TEMPLATE_LENGTHS = [
+  ["any", "Any length"],
+  ["short", "Under 10s"],
+  ["long", "10s and up"],
+] as const;
+
+type TemplateLength = (typeof TEMPLATE_LENGTHS)[number][0];
+
 export function VideoEditor({
   project,
   media,
   aiConfigured,
+  businessName,
 }: {
   project: { id: string; name: string; document: StudioVideoDocument };
   media: StudioMediaAsset[];
   aiConfigured: boolean;
+  businessName: string;
 }) {
   const history = useStudioHistory<StudioVideoDocument>(project.document);
   const doc = history.present;
   const duration = documentDuration(doc);
+  const { saved, recent, toggleSaved, markUsed } = useTemplateUsage();
 
   const [name, setName] = useState(project.name);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -203,6 +229,22 @@ export function VideoEditor({
   const [assets, setAssets] = useState(media);
   const [drawer, setDrawer] = useState<"media" | "ai" | "inspect" | null>(null);
   const [rightTab, setRightTab] = useState<"properties" | "ai">("properties");
+  const [leftTab, setLeftTab] = useState<"media" | "templates">("media");
+  const [templateQuery, setTemplateQuery] = useState("");
+  const [templateCategory, setTemplateCategory] = useState("All");
+  const [templateLength, setTemplateLength] = useState<TemplateLength>("any");
+  // The library is deliberately large; a screen's worth is mounted at a time.
+  const [templateLimit, setTemplateLimit] = useState(18);
+
+  /** Warning → the clip it is about, with the playhead moved onto it. */
+  const revealClip = useCallback(
+    (id: string) => {
+      setSelectedId(id);
+      const clip = doc.clips.find((entry) => entry.id === id);
+      if (clip) setTime(clip.start + Math.min(0.2, clip.duration / 2));
+    },
+    [doc.clips],
+  );
 
   const firstRun = useRef(true);
   const lastSaved = useRef({ json: JSON.stringify(project.document), name: project.name });
@@ -425,6 +467,23 @@ export function VideoEditor({
     history.commit((current) => applyEditPlan(current, plan) as StudioVideoDocument);
   };
 
+  const applyTemplate = (id: string) => {
+    const template = VIDEO_TEMPLATES.find((entry) => entry.id === id);
+    if (!template) return;
+    const built = template.build({ canvas: doc.canvas, businessName });
+    history.commit((current) => ({
+      ...current,
+      canvas: { ...current.canvas, background: template.background },
+      duration: built.duration,
+      tracks: built.tracks,
+      clips: built.clips,
+    }));
+    setSelectedId(null);
+    setTime(0);
+    setPlaying(false);
+    toast.success(`${template.name} applied — every clip stays editable`);
+  };
+
   // Keyboard shortcuts read the latest actions through a ref so the listener is
   // not re-bound on every playhead tick.
   const actionsRef = useRef<{
@@ -495,6 +554,7 @@ export function VideoEditor({
     <MediaPanel
       assets={assets}
       onUploaded={(asset) => setAssets((current) => [asset, ...current])}
+      onDeleted={(id) => setAssets((current) => current.filter((asset) => asset.id !== id))}
       onInsert={(asset) => {
         addAsset(asset);
         setDrawer(null);
@@ -503,18 +563,243 @@ export function VideoEditor({
     />
   );
 
+  const templatePreviews = useMemo(
+    () =>
+      VIDEO_TEMPLATES.map((template) => ({
+        template,
+        document: template.build({ canvas: doc.canvas, businessName }),
+      })),
+    [doc.canvas, businessName],
+  );
+
+  const templateQueryText = templateQuery.trim().toLowerCase();
+  const savedSet = useMemo(() => new Set(saved), [saved]);
+  const recentRank = useMemo(() => new Map(recent.map((id, index) => [id, index])), [recent]);
+
+  const visibleTemplates = templatePreviews
+    .filter(({ template }) => {
+      const matchesCategory =
+        templateCategory === "All"
+          ? true
+          : templateCategory === "Saved"
+            ? savedSet.has(template.id)
+            : templateCategory === "Recent"
+              ? recentRank.has(template.id)
+              : template.category === templateCategory;
+      const matchesLength =
+        templateLength === "any" ||
+        (templateLength === "short" ? template.duration < 10 : template.duration >= 10);
+      const matchesQuery =
+        templateQueryText.length === 0 ||
+        `${template.name} ${template.hint} ${template.category}`.toLowerCase().includes(templateQueryText);
+      return matchesCategory && matchesLength && matchesQuery;
+    })
+    .sort((a, b) =>
+      templateCategory === "Recent"
+        ? (recentRank.get(a.template.id) ?? 0) - (recentRank.get(b.template.id) ?? 0)
+        : 0,
+    );
+  const shownTemplates = visibleTemplates.slice(0, templateLimit);
+  const remainingTemplates = visibleTemplates.length - shownTemplates.length;
+
+  const panelTemplates = (
+    <div className="space-y-2 p-2">
+      <div className="relative">
+        <Search
+          className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+        <input
+          value={templateQuery}
+          onChange={(event) => {
+            setTemplateQuery(event.target.value);
+            setTemplateLimit(18);
+          }}
+          placeholder="Search templates"
+          aria-label="Search video templates"
+          className="h-7 w-full rounded border border-input bg-transparent pl-7 pr-2 text-[11px] outline-none transition-colors focus-visible:border-ring"
+        />
+      </div>
+
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Template category">
+        {VIDEO_TEMPLATE_CATEGORIES.map((category) => (
+          <button
+            key={category}
+            type="button"
+            onClick={() => {
+              setTemplateCategory(category);
+              setTemplateLimit(18);
+            }}
+            aria-pressed={templateCategory === category}
+            className={cn(
+              "rounded-full border px-2 py-0.5 text-[10px] transition-colors",
+              templateCategory === category
+                ? "border-foreground/25 bg-muted font-medium text-foreground"
+                : "border-border text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+            )}
+          >
+            {category}
+          </button>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Template length">
+        {TEMPLATE_LENGTHS.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => {
+              setTemplateLength(id);
+              setTemplateLimit(18);
+            }}
+            aria-pressed={templateLength === id}
+            className={cn(
+              "rounded border px-1.5 py-0.5 text-[10px] transition-colors",
+              templateLength === id
+                ? "border-foreground/25 bg-muted font-medium text-foreground"
+                : "border-border text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <p className="px-0.5 text-[10px] text-muted-foreground numeral">
+        {visibleTemplates.length} of {templatePreviews.length} templates
+      </p>
+
+      <div className="grid gap-2">
+        {shownTemplates.map(({ template, document }) => {
+          const isSaved = savedSet.has(template.id);
+          return (
+            <div key={template.id} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  markUsed(template.id);
+                  applyTemplate(template.id);
+                }}
+                className="w-full overflow-hidden rounded-lg border border-border text-left transition-colors hover:border-foreground/25"
+              >
+                <TemplatePreview
+                  canvas={document.canvas}
+                  elements={document.clips}
+                  time={template.previewTime}
+                  label={`${template.name} preview`}
+                  className="aspect-[4/3] border-b border-border"
+                />
+                <span className="block px-2.5 py-2">
+                  <span className="flex items-baseline justify-between gap-2 pr-6">
+                    <span className="text-[11.5px] font-medium">{template.name}</span>
+                    <span className="shrink-0 text-[9px] uppercase tracking-[0.1em] text-muted-foreground numeral">
+                      {template.duration}s
+                    </span>
+                  </span>
+                  <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">
+                    {template.hint}
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleSaved(template.id)}
+                aria-label={isSaved ? `Remove ${template.name} from saved` : `Save ${template.name}`}
+                aria-pressed={isSaved}
+                className={cn(
+                  "absolute right-1.5 top-1.5 rounded-full border border-border bg-background/90 p-1 backdrop-blur transition-colors",
+                  isSaved ? "text-[var(--warn-ink)]" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Star className={cn("size-3", isSaved && "fill-current")} aria-hidden />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {remainingTemplates > 0 && (
+        <button
+          type="button"
+          onClick={() => setTemplateLimit((current) => current + 18)}
+          className="w-full rounded-lg border border-dashed border-border px-3 py-2 text-[10.5px] text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+        >
+          Show 18 more · {remainingTemplates} left
+        </button>
+      )}
+
+      {visibleTemplates.length === 0 && (
+        <div className="rounded-lg border border-dashed border-border p-3 text-center">
+          <p className="text-[11px] font-medium">
+            {templateCategory === "Saved"
+              ? "Nothing saved yet"
+              : templateCategory === "Recent"
+                ? "Nothing used yet"
+                : "No templates match"}
+          </p>
+          <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+            {templateCategory === "Saved"
+              ? "Tap the star on a template to keep it here."
+              : templateCategory === "Recent"
+                ? "Templates you apply show up here, newest first."
+                : "Try another word, or switch back to All."}
+          </p>
+        </div>
+      )}
+
+      <p className="px-1 text-[10px] leading-relaxed text-muted-foreground">
+        Applying a template replaces the timeline. Undo restores yours; the canvas size stays put.
+      </p>
+    </div>
+  );
+
+  const panelLibrary = (
+    <div className="flex min-h-0 flex-col">
+      <div className="flex shrink-0 border-b border-border">
+        {(
+          [
+            ["media", "Media", Images],
+            ["templates", "Templates", LayoutTemplate],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setLeftTab(id)}
+            aria-pressed={leftTab === id}
+            className={cn(
+              "flex flex-1 items-center justify-center gap-1.5 border-b-2 px-2 py-2 text-[10.5px] transition-colors",
+              leftTab === id
+                ? "border-foreground font-medium text-foreground"
+                : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Icon className="size-3" aria-hidden />
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {leftTab === "templates" ? panelTemplates : panelMedia}
+      </div>
+    </div>
+  );
+
   const panelInspector = (
-    <Inspector
-      element={selected}
-      allowTrim={selected?.type === "video"}
-      timing={
-        selected
-          ? { start: selected.start, duration: selected.duration, trimStart: selected.trimStart }
-          : null
-      }
-      onChange={(patch) => selected && commitClip(selected.id, patch)}
-      onTimingChange={(patch) => selected && commitClip(selected.id, patch)}
-    />
+    <div className="flex min-h-0 flex-col">
+      <Inspector
+        element={selected}
+        allowTrim={selected?.type === "video"}
+        timing={
+          selected
+            ? { start: selected.start, duration: selected.duration, trimStart: selected.trimStart }
+            : null
+        }
+        onChange={(patch) => selected && commitClip(selected.id, patch)}
+        onTimingChange={(patch) => selected && commitClip(selected.id, patch)}
+      />
+      <DesignWarnings document={doc} onSelect={revealClip} />
+    </div>
   );
 
   const panelAi = (
@@ -635,7 +920,7 @@ export function VideoEditor({
 
       <div className="relative flex min-h-0 flex-1 flex-col lg:flex-row">
         <aside className="hidden w-[220px] shrink-0 border-r border-border lg:flex lg:flex-col">
-          {panelMedia}
+          {panelLibrary}
         </aside>
 
         <main className="flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden bg-muted/20">
@@ -756,7 +1041,7 @@ export function VideoEditor({
                 </button>
               </div>
               <div className="min-h-0 flex-1 overflow-y-auto">
-                {drawer === "media" ? panelMedia : drawer === "ai" ? panelAi : panelInspector}
+                {drawer === "media" ? panelLibrary : drawer === "ai" ? panelAi : panelInspector}
               </div>
             </div>
           </div>

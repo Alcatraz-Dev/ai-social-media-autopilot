@@ -28,6 +28,16 @@ export function escapeXml(value: string): string {
     .replace(/'/g, "&apos;");
 }
 
+/** Approximate rendered width; shared with the template verifier. */
+export function measureTextWidth(
+  value: string,
+  fontSize: number,
+  family: StudioTextStyle["fontFamily"],
+  letterSpacing = 0,
+): number {
+  return value.length * (fontSize * WIDTH_RATIO[family] + letterSpacing);
+}
+
 export function wrapText(
   content: string,
   maxWidth: number,
@@ -35,8 +45,7 @@ export function wrapText(
   family: StudioTextStyle["fontFamily"],
   letterSpacing = 0,
 ): string[] {
-  const ratio = WIDTH_RATIO[family];
-  const measure = (value: string) => value.length * (fontSize * ratio + letterSpacing);
+  const measure = (value: string) => measureTextWidth(value, fontSize, family, letterSpacing);
   const lines: string[] = [];
   for (const paragraph of content.split("\n")) {
     const words = paragraph.split(/\s+/).filter(Boolean);
@@ -79,9 +88,14 @@ function textElement(element: StudioElement): string {
         : element.x + pad;
 
   const blockHeight = lines.length * lineHeight + pad * 2;
+  // The DOM preview centres the text block in its box, so the raster has to as
+  // well. The chip and the baselines both derive from this one top edge —
+  // otherwise a chip is centred while its text stays top-aligned and the label
+  // hangs above its own background.
+  const blockTop = element.y + Math.max(0, (element.height - blockHeight) / 2);
   const chip =
     style.background && style.background !== "transparent"
-      ? `<rect x="${element.x + 4}" y="${element.y + (element.height - blockHeight) / 2}" width="${element.width - 8}" height="${blockHeight}" rx="14" fill="${escapeXml(style.background)}" />`
+      ? `<rect x="${element.x + 4}" y="${blockTop}" width="${element.width - 8}" height="${blockHeight}" rx="14" fill="${escapeXml(style.background)}" />`
       : "";
 
   const tspans = lines
@@ -91,7 +105,7 @@ function textElement(element: StudioElement): string {
     })
     .join("");
 
-  return `${chip}<text x="${x}" y="${element.y + pad + size * 0.86}" font-family="${family}" font-size="${size}" font-weight="${style.fontWeight}" fill="${escapeXml(style.color)}" text-anchor="${anchor}" letter-spacing="${style.letterSpacing}" ${style.italic ? 'font-style="italic"' : ""} xml:space="preserve">${tspans}</text>`;
+  return `${chip}<text x="${x}" y="${blockTop + pad + size * 0.86}" font-family="${family}" font-size="${size}" font-weight="${style.fontWeight}" fill="${escapeXml(style.color)}" text-anchor="${anchor}" letter-spacing="${style.letterSpacing}" ${style.italic ? 'font-style="italic"' : ""} xml:space="preserve">${tspans}</text>`;
 }
 
 function shapeElement(element: StudioElement): string {

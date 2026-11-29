@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
   ChevronDown,
   ChevronUp,
   Copy,
+  Download,
   Eye,
   EyeOff,
   Images,
@@ -16,8 +17,10 @@ import {
   Loader2,
   Plus,
   Redo2,
+  Search,
   Shapes,
   SlidersHorizontal,
+  Star,
   Trash2,
   Type,
   Undo2,
@@ -25,12 +28,14 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { useStudioHistory } from "@/hooks/use-studio-history";
-import { saveStudioProject } from "@/app/dashboard/actions/studio";
-import { IMAGE_TEMPLATES } from "@/lib/studio/templates";
+import { createStudioProject, saveStudioProject } from "@/app/dashboard/actions/studio";
+import { carouselSlides, IMAGE_TEMPLATES } from "@/lib/studio/template-catalog";
+import { useTemplateUsage } from "@/lib/studio/template-usage";
 import {
   CANVAS_PRESETS,
   createTextElement,
@@ -40,8 +45,10 @@ import {
 } from "@/lib/studio/types";
 import { ExportDialog } from "@/components/studio/export-dialog";
 import { Inspector } from "@/components/studio/inspector";
+import { DesignWarnings } from "@/components/studio/design-warnings";
 import { MediaPanel, type StudioMediaAsset } from "@/components/studio/media-panel";
 import { StudioStage } from "@/components/studio/stage";
+import { TemplatePreview } from "@/components/studio/template-preview";
 
 function ToolButton({
   icon: Icon,
@@ -66,6 +73,13 @@ function ToolButton({
     </button>
   );
 }
+
+const TEMPLATE_CATEGORIES: readonly string[] = [
+  "All",
+  "Saved",
+  "Recent",
+  ...Array.from(new Set(IMAGE_TEMPLATES.map((template) => template.category))),
+];
 
 function makeText(canvas: { width: number; height: number }, content = "Your headline"): StudioElement {
   const base = createTextElement();
@@ -94,8 +108,10 @@ export function ImageEditor({
   media: StudioMediaAsset[];
   businessName: string;
 }) {
+  const router = useRouter();
   const history = useStudioHistory<StudioImageDocument>(project.document);
   const doc = history.present;
+  const { saved, recent, toggleSaved, markUsed } = useTemplateUsage();
 
   const [name, setName] = useState(project.name);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -106,6 +122,49 @@ export function ImageEditor({
   const [drawer, setDrawer] = useState<"media" | "inspect" | null>(null);
   const [leftTab, setLeftTab] = useState<"templates" | "media">("media");
   const [rightTab, setRightTab] = useState<"properties" | "layers">("properties");
+  const [templateCategory, setTemplateCategory] = useState("All");
+  const [templateQuery, setTemplateQuery] = useState("");
+  // The library is deliberately large; a screen's worth is mounted at a time.
+  const [templateLimit, setTemplateLimit] = useState(24);
+  const [buildingSet, setBuildingSet] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState<{ id: string; kind: "zip" | "strip" } | null>(
+    null,
+  );
+
+  /** Renders one slide through the real export route and returns its PNG bytes. */
+  const renderSlide = async (document: unknown) => {
+    const response = await fetch("/api/studio/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ document, settings: { format: "png", scale: 1 } }),
+    });
+    const payload = (await response.json()) as { asset?: { url?: string }; error?: string };
+    if (!response.ok || !payload.asset?.url) {
+      throw new Error(payload.error ?? "A slide could not be exported.");
+    }
+    return fetch(payload.asset.url).then((result) => result.blob());
+  };
+
+  const saveBlob = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+  const layerListRef = useRef<HTMLUListElement>(null);
+
+  /** Warning → the layer it is about, scrolled into view in the layers panel. */
+  const revealLayer = useCallback((id: string) => {
+    setSelectedId(id);
+    setRightTab("layers");
+    requestAnimationFrame(() => {
+      layerListRef.current
+        ?.querySelector<HTMLElement>(`[data-layer-id="${id}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+    });
+  }, []);
 
   const firstRun = useRef(true);
   const lastSaved = useRef({ json: JSON.stringify(project.document), name: project.name });
@@ -250,7 +309,12 @@ export function ImageEditor({
     const template = IMAGE_TEMPLATES.find((entry) => entry.id === templateId);
     if (!template) return;
     const built = template.build({ canvas: doc.canvas, businessName });
-    history.commit((current) => ({ ...current, elements: built.elements }));
+    history.commit((current) => ({
+      ...current,
+      // The template owns its palette too, not just its layers.
+      canvas: { ...current.canvas, background: built.canvas.background },
+      elements: built.elements,
+    }));
     setSelectedId(null);
     toast.success(`${template.name} applied — everything stays editable`);
   };
@@ -300,6 +364,7 @@ export function ImageEditor({
     <MediaPanel
       assets={assets}
       onUploaded={(asset) => setAssets((current) => [asset, ...current])}
+      onDeleted={(id) => setAssets((current) => current.filter((asset) => asset.id !== id))}
       onInsert={(asset) => {
         addAsset(asset);
         setDrawer(null);
@@ -318,6 +383,7 @@ export function ImageEditor({
         onChange={(patch) => selected && commitElement(selected.id, patch)}
         onTimingChange={() => undefined}
       />
+      <DesignWarnings document={doc} onSelect={revealLayer} />
     </div>
   );
 
@@ -327,10 +393,11 @@ export function ImageEditor({
         <p className="label-caps">Layers</p>
         <span className="numeral text-[10px] text-muted-foreground">{doc.elements.length}</span>
       </div>
-      <ul className="mt-2 space-y-0.5">
+      <ul ref={layerListRef} className="mt-2 space-y-0.5">
           {[...doc.elements].reverse().map((element) => (
             <li
               key={element.id}
+              data-layer-id={element.id}
               className={cn(
                 "flex items-center gap-1 rounded px-1.5 py-1 text-[10.5px]",
                 selectedId === element.id ? "bg-[var(--accent-soft)]" : "hover:bg-muted/60",
@@ -381,21 +448,297 @@ export function ImageEditor({
     </div>
   );
 
+  // Thumbnails are the real documents, generated from the current canvas so a
+  // square project previews square templates, not a fixed mock size.
+  const templatePreviews = useMemo(
+    () =>
+      IMAGE_TEMPLATES.map((template) => ({
+        template,
+        document: template.build({ canvas: doc.canvas, businessName }),
+      })),
+    [doc.canvas, businessName],
+  );
+
+  const templateQueryText = templateQuery.trim().toLowerCase();
+  const savedSet = useMemo(() => new Set(saved), [saved]);
+  const recentRank = useMemo(() => new Map(recent.map((id, index) => [id, index])), [recent]);
+
+  const visibleTemplates = templatePreviews
+    .filter(({ template }) => {
+      const matchesCategory =
+        templateCategory === "All"
+          ? true
+          : templateCategory === "Saved"
+            ? savedSet.has(template.id)
+            : templateCategory === "Recent"
+              ? recentRank.has(template.id)
+              : template.category === templateCategory;
+      const matchesQuery =
+        templateQueryText.length === 0 ||
+        `${template.name} ${template.hint} ${template.category}`.toLowerCase().includes(templateQueryText);
+      return matchesCategory && matchesQuery;
+    })
+    .sort((a, b) =>
+      templateCategory === "Recent"
+        ? (recentRank.get(a.template.id) ?? 0) - (recentRank.get(b.template.id) ?? 0)
+        : 0,
+    );
+  const shownTemplates = visibleTemplates.slice(0, templateLimit);
+  const remainingTemplates = visibleTemplates.length - shownTemplates.length;
+
+  /**
+   * A carousel template can be published as the whole set: the cover, three
+   * points and the close become sibling projects, so each slide is edited and
+   * exported on its own rather than living inside an invisible "deck" model.
+   */
+  const buildCarouselSet = async (templateId: string) => {
+    const slides = carouselSlides(templateId, { canvas: doc.canvas, businessName });
+    if (!slides) return;
+    setBuildingSet(templateId);
+    try {
+      let firstId: string | null = null;
+      for (const slide of slides) {
+        const result = await createStudioProject({
+          kind: "image",
+          name: `${name} · ${slide.label}`.slice(0, 120),
+          source: "template",
+          document: slide.document,
+        });
+        if (!result.ok) {
+          toast.error(result.error);
+          return;
+        }
+        if (!firstId) firstId = result.id;
+      }
+      toast.success(`${slides.length} slides created`);
+      if (firstId) router.push(`/dashboard/post-studio/${firstId}`);
+    } finally {
+      setBuildingSet(null);
+    }
+  };
+
+  /**
+   * The set as files: each slide is rendered by the real export route, then
+   * zipped in the browser. The zip library is imported on demand so it stays out
+   * of the editor bundle until someone asks for a download.
+   */
+  const downloadCarouselSet = async (templateId: string) => {
+    const slides = carouselSlides(templateId, { canvas: doc.canvas, businessName });
+    if (!slides) return;
+    setDownloading({ id: templateId, kind: "zip" });
+    try {
+      const { default: JSZip } = await import("jszip");
+      const zip = new JSZip();
+      for (const slide of slides) {
+        const blob = await renderSlide(slide.document);
+        zip.file(`${slide.label.replace(/\s+/g, "-").toLowerCase()}.png`, blob);
+      }
+      const archive = await zip.generateAsync({ type: "blob" });
+      saveBlob(archive, `${name || "carousel"}-set.zip`.replace(/[^\w.-]+/g, "-"));
+      toast.success("Set downloaded");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The set could not be downloaded.");
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  /** All five slides stacked into one image, for an approval thread. */
+  const downloadCarouselStrip = async (templateId: string) => {
+    const slides = carouselSlides(templateId, { canvas: doc.canvas, businessName });
+    if (!slides) return;
+    setDownloading({ id: templateId, kind: "strip" });
+    try {
+      const bitmaps: ImageBitmap[] = [];
+      for (const slide of slides) {
+        bitmaps.push(await createImageBitmap(await renderSlide(slide.document)));
+      }
+      const width = Math.max(...bitmaps.map((bitmap) => bitmap.width));
+      const height = bitmaps.reduce((total, bitmap) => total + bitmap.height, 0);
+      const strip = document.createElement("canvas");
+      strip.width = width;
+      strip.height = height;
+      const context = strip.getContext("2d");
+      if (!context) throw new Error("This browser could not build the strip.");
+      let offset = 0;
+      for (const bitmap of bitmaps) {
+        context.drawImage(bitmap, 0, offset);
+        offset += bitmap.height;
+        bitmap.close();
+      }
+      const blob = await new Promise<Blob | null>((resolve) => strip.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("The strip could not be written.");
+      saveBlob(blob, `${name || "carousel"}-set-strip.png`.replace(/[^\w.-]+/g, "-"));
+      toast.success(`${slides.length} slides in one PNG`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "The strip could not be downloaded.");
+    } finally {
+      setDownloading(null);
+    }
+  };
+
   const templateList = (
-    <div className="space-y-1">
-      {IMAGE_TEMPLATES.map((template) => (
+    <div className="space-y-2">
+      <div className="relative">
+        <Search
+          className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-muted-foreground"
+          aria-hidden
+        />
+        <input
+          value={templateQuery}
+          onChange={(event) => {
+            setTemplateQuery(event.target.value);
+            setTemplateLimit(24);
+          }}
+          placeholder="Search templates"
+          aria-label="Search templates"
+          className="h-7 w-full rounded border border-input bg-transparent pl-7 pr-2 text-[11px] outline-none transition-colors focus-visible:border-ring"
+        />
+      </div>
+
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Template category">
+        {TEMPLATE_CATEGORIES.map((category) => (
+          <button
+            key={category}
+            type="button"
+            onClick={() => {
+              setTemplateCategory(category);
+              setTemplateLimit(24);
+            }}
+            aria-pressed={templateCategory === category}
+            className={cn(
+              "rounded-full border px-2 py-0.5 text-[10px] transition-colors",
+              templateCategory === category
+                ? "border-foreground/25 bg-muted font-medium text-foreground"
+                : "border-border text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+            )}
+          >
+            {category}
+          </button>
+        ))}
+      </div>
+
+      <p className="px-0.5 text-[10px] text-muted-foreground numeral">
+        {visibleTemplates.length} of {templatePreviews.length} layouts
+      </p>
+
+      <div className="grid gap-2">
+        {shownTemplates.map(({ template, document }) => {
+          const isSaved = savedSet.has(template.id);
+          return (
+            <div key={template.id} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  markUsed(template.id);
+                  applyTemplate(template.id);
+                }}
+                className="group w-full overflow-hidden rounded-lg border border-border text-left transition-colors hover:border-foreground/25"
+              >
+                <TemplatePreview
+                  canvas={document.canvas}
+                  elements={document.elements}
+                  label={`${template.name} preview`}
+                  className="aspect-[4/3] border-b border-border"
+                />
+                <span className="block px-2.5 py-2">
+                  <span className="flex items-baseline justify-between gap-2 pr-6">
+                    <span className="text-[11.5px] font-medium">{template.name}</span>
+                    <span className="shrink-0 text-[9px] uppercase tracking-[0.1em] text-muted-foreground">
+                      {template.category}
+                    </span>
+                  </span>
+                  <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">
+                    {template.hint}
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleSaved(template.id)}
+                aria-label={isSaved ? `Remove ${template.name} from saved` : `Save ${template.name}`}
+                aria-pressed={isSaved}
+                className={cn(
+                  "absolute right-1.5 top-1.5 rounded-full border border-border bg-background/90 p-1 backdrop-blur transition-colors",
+                  isSaved ? "text-[var(--warn-ink)]" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Star className={cn("size-3", isSaved && "fill-current")} aria-hidden />
+              </button>
+              {template.category === "Carousel" && (
+                <div className="mt-1 grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void buildCarouselSet(template.id)}
+                    disabled={buildingSet === template.id}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-dashed border-border px-1.5 py-1.5 text-[10px] text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground disabled:opacity-50"
+                  >
+                    {buildingSet === template.id ? (
+                      <Loader2 className="size-3 animate-spin" aria-hidden />
+                    ) : (
+                      <Layers className="size-3" aria-hidden />
+                    )}
+                    Build set
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void downloadCarouselSet(template.id)}
+                    disabled={downloading !== null}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-dashed border-border px-1.5 py-1.5 text-[10px] text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground disabled:opacity-50"
+                  >
+                    {downloading?.id === template.id && downloading.kind === "zip" ? (
+                      <Loader2 className="size-3 animate-spin" aria-hidden />
+                    ) : (
+                      <Download className="size-3" aria-hidden />
+                    )}
+                    PNG zip
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void downloadCarouselStrip(template.id)}
+                    disabled={downloading !== null}
+                    className="col-span-2 inline-flex items-center justify-center gap-1 rounded-lg border border-dashed border-border px-1.5 py-1 text-[9.5px] text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground disabled:opacity-50"
+                  >
+                    {downloading?.id === template.id && downloading.kind === "strip" ? (
+                      <Loader2 className="size-2.5 animate-spin" aria-hidden />
+                    ) : null}
+                    All five slides in one PNG
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {remainingTemplates > 0 && (
         <button
-          key={template.id}
           type="button"
-          onClick={() => applyTemplate(template.id)}
-          className="w-full rounded-lg border border-border px-2.5 py-2 text-left transition-colors hover:border-foreground/20 hover:bg-muted/60"
+          onClick={() => setTemplateLimit((current) => current + 24)}
+          className="w-full rounded-lg border border-dashed border-border px-3 py-2 text-[10.5px] text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
         >
-          <span className="block text-[11.5px] font-medium">{template.name}</span>
-          <span className="mt-0.5 block text-[10px] leading-snug text-muted-foreground">
-            {template.hint}
-          </span>
+          Show 24 more · {remainingTemplates} left
         </button>
-      ))}
+      )}
+
+      {visibleTemplates.length === 0 && (
+        <div className="rounded-lg border border-dashed border-border p-3 text-center">
+          <p className="text-[11px] font-medium">
+            {templateCategory === "Saved"
+              ? "Nothing saved yet"
+              : templateCategory === "Recent"
+                ? "Nothing used yet"
+                : "No layouts match"}
+          </p>
+          <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+            {templateCategory === "Saved"
+              ? "Tap the star on a template to keep it here."
+              : templateCategory === "Recent"
+                ? "Templates you apply show up here, newest first."
+                : "Try another word, or switch back to All."}
+          </p>
+        </div>
+      )}
     </div>
   );
 

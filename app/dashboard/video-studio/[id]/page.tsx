@@ -18,7 +18,7 @@ export default async function VideoStudioEditorPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const { workspace } = await requireWorkspace();
+  const { workspace, brand } = await requireWorkspace();
 
   const [project] = await db
     .select()
@@ -38,6 +38,7 @@ export default async function VideoStudioEditorPage({
       project={{ id: project.id, name: project.name, document: parsed.data }}
       media={media}
       aiConfigured={isAiConfigured}
+      businessName={brand?.businessName || workspace.name}
     />
   );
 }
