@@ -61,7 +61,7 @@ export function AdCreatorClient({
   const [error, setError] = useState<string | null>(null);
   const [layoutQuery, setLayoutQuery] = useState("");
   const [layoutObjective, setLayoutObjective] = useState("All");
-  // 56 layouts is a catalog, not a screen — mount a few rows at a time.
+  // The layout catalog is not a screen — mount a few rows at a time.
   const [layoutLimit, setLayoutLimit] = useState(12);
   const canvas = defaultAdCanvas(format, platform);
   const { saved, recent, toggleSaved, markUsed } = useTemplateUsage();

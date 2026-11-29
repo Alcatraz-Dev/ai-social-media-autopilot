@@ -126,6 +126,21 @@ const THEMES: Theme[] = [
     onPanel: "#33280a",
     dark: false,
   },
+  {
+    // The dark editorial theme: near-black paper, warm ink, a brass accent.
+    // Kept for the premium set, where a dark cut reads as considered rather
+    // than as a different product.
+    id: "midnight",
+    name: "Midnight",
+    bg: "#0c0c10",
+    ink: "#f4f0e6",
+    soft: "#a8a094",
+    accent: "#e0b467",
+    onAccent: "#1b1408",
+    panel: "#191920",
+    onPanel: "#ece6da",
+    dark: true,
+  },
 ];
 
 const THEME_BY_ID = new Map(THEMES.map((theme) => [theme.id, theme]));
@@ -133,6 +148,8 @@ const THEME_BY_ID = new Map(THEMES.map((theme) => [theme.id, theme]));
 const ALL_THEMES = THEMES.map((theme) => theme.id);
 const FOUR = ["cream", "ink", "sage", "clay"];
 const FIVE = ["cream", "ink", "sage", "clay", "slate"];
+/** The premium set adds the dark editorial theme to the five house themes. */
+const PREMIUM_SIX = [...FIVE, "midnight"];
 
 function themesFor(ids: string[] | undefined): Theme[] {
   return (ids ?? ALL_THEMES).map((id) => THEME_BY_ID.get(id)!).filter(Boolean);
@@ -1581,6 +1598,600 @@ const PLACEHOLDER_YEAR = [
 ];
 
 /* ------------------------------------------------------------------ *
+ * Premium ads — 4 families × 6 themes = 24
+ *
+ * The editorial system, pointed at a decision: the same masthead rule and
+ * hairlines as the premium posts, with the offer and the ask carrying the
+ * page instead of the argument.
+ * ------------------------------------------------------------------ */
+
+const PREMIUM_AD_FAMILIES: ImageFamily[] = [
+  {
+    id: "pad-offer",
+    name: "Editorial offer",
+    hint: "Masthead, the offer, the detail rule, one ask",
+    category: "Image ads",
+    objective: "Sales",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.06, y: 0.07, w: 0.88, h: 0.004 }, theme.ink),
+        stamp(canvas, theme, "The offer", { x: 0.06, y: 0.09, w: 0.5, h: 0.032 }),
+        body(canvas, theme, "01", { x: 0.7, y: 0.09, w: 0.24, h: 0.032 }, 0.024, { align: "right" }),
+        heading(canvas, theme, "The offer, in one line.", { x: 0.06, y: 0.2, w: 0.88, h: 0.26 }, 0.094),
+        body(canvas, theme, "What is included, stated plainly — no fine print you would not say out loud.", {
+          x: 0.06,
+          y: 0.5,
+          w: 0.62,
+          h: 0.12,
+        }, 0.03),
+        line(canvas, { x: 0.06, y: 0.66, w: 0.88, h: 0.004 }, theme.panel),
+        stamp(canvas, theme, "What happens after the tap", { x: 0.06, y: 0.69, w: 0.7, h: 0.03 }, theme.soft),
+        cta(canvas, theme, "Get the offer", { x: 0.06, y: 0.75, w: 0.5, h: 0.07 }),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.88, w: 0.6, h: 0.04 }),
+      ]),
+  },
+  {
+    id: "pad-claim",
+    name: "Editorial claim",
+    hint: "One claim on a full-width accent band",
+    category: "Image ads",
+    objective: "Awareness",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) => {
+      const onAccent = { ...theme, ink: theme.onAccent, soft: theme.onAccent };
+      return document(canvas, theme, [
+        stamp(canvas, theme, "One line, no hedging", { x: 0.06, y: 0.1, w: 0.7, h: 0.032 }),
+        panel(canvas, { x: 0, y: 0.26, w: 1, h: 0.4 }, theme.accent),
+        heading(canvas, onAccent, "The claim worth making.", { x: 0.08, y: 0.32, w: 0.84, h: 0.28 }, 0.098, {
+          lineHeight: 1.02,
+        }, "wipe"),
+        body(canvas, theme, "Then the sentence that earns it — evidence, not adjectives.", {
+          x: 0.06,
+          y: 0.71,
+          w: 0.7,
+          h: 0.08,
+        }, 0.03),
+        line(canvas, { x: 0.06, y: 0.82, w: 0.88, h: 0.004 }, theme.panel),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.87, w: 0.6, h: 0.04 }),
+      ]);
+    },
+  },
+  {
+    id: "pad-proof",
+    name: "Editorial proof",
+    hint: "A quote slide with its attribution and the ask",
+    category: "Image ads",
+    objective: "Consideration",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.06, y: 0.07, w: 0.88, h: 0.004 }, theme.ink),
+        stamp(canvas, theme, "In a customer's words", { x: 0.06, y: 0.09, w: 0.7, h: 0.032 }),
+        heading(canvas, theme, "Use a sentence a customer actually said.", { x: 0.06, y: 0.2, w: 0.88, h: 0.3 }, 0.078),
+        line(canvas, { x: 0.06, y: 0.56, w: 0.3, h: 0.004 }, theme.accent),
+        body(canvas, theme, "Name · Role, with their permission", { x: 0.06, y: 0.6, w: 0.7, h: 0.06 }, 0.028, {
+          color: theme.ink,
+          fontWeight: 500,
+        }),
+        body(canvas, theme, "One line on what the quote proves about the work.", { x: 0.06, y: 0.68, w: 0.66, h: 0.08 }, 0.03),
+        cta(canvas, theme, "See the work", { x: 0.06, y: 0.78, w: 0.46, h: 0.07 }),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.89, w: 0.6, h: 0.04 }),
+      ]),
+  },
+  {
+    id: "pad-index",
+    name: "Editorial index",
+    hint: "Three numbered benefits, each on its own rule",
+    category: "Image ads",
+    objective: "Consideration",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.06, y: 0.07, w: 0.88, h: 0.004 }, theme.ink),
+        stamp(canvas, theme, "Why it works", { x: 0.06, y: 0.09, w: 0.5, h: 0.032 }),
+        heading(canvas, theme, "Three reasons, in order", { x: 0.06, y: 0.16, w: 0.88, h: 0.1 }, 0.058),
+        ...[0, 1, 2].flatMap((index) => {
+          const y = 0.34 + index * 0.16;
+          return [
+            text(
+              canvas,
+              `0${index + 1}`,
+              { x: 0.06, y, w: 0.1, h: 0.04 },
+              {
+                fontFamily: "sans",
+                fontSize: Math.round(canvas.width * 0.024),
+                fontWeight: 600,
+                letterSpacing: 1.2,
+                color: theme.accent,
+              },
+            ),
+            body(canvas, theme, PLACEHOLDER_REASONS[index], { x: 0.18, y: y - 0.006, w: 0.7, h: 0.06 }, 0.032, {
+              color: theme.ink,
+              fontWeight: 500,
+            }),
+            body(canvas, theme, "The evidence for that reason, in one line.", { x: 0.18, y: y + 0.05, w: 0.7, h: 0.05 }, 0.026),
+            line(canvas, { x: 0.06, y: y + 0.115, w: 0.88, h: 0.004 }, theme.panel),
+          ];
+        }),
+        cta(canvas, theme, "See how it works", { x: 0.06, y: 0.84, w: 0.5, h: 0.07 }),
+        brandMark(canvas, theme, brand, { x: 0.6, y: 0.86, w: 0.34, h: 0.04 }, "right"),
+      ]),
+  },
+];
+
+/* ------------------------------------------------------------------ *
+ * Premium posts — 6 families × 5 themes = 30
+ *
+ * The premium set is a house style rather than a new palette: an editorial
+ * grid (masthead rule, page marks, hairlines), type set large enough to read
+ * on a phone, and one accent move per layout so the page still breathes.
+ * ------------------------------------------------------------------ */
+
+const PREMIUM_POST_FAMILIES: ImageFamily[] = [
+  {
+    id: "pr-masthead",
+    name: "Masthead poster",
+    hint: "Masthead rule, an oversized headline, a ruled foot",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.06, y: 0.07, w: 0.88, h: 0.004 }, theme.ink),
+        stamp(canvas, theme, "Field notes", { x: 0.06, y: 0.09, w: 0.5, h: 0.035 }, theme.soft),
+        body(canvas, theme, "01", { x: 0.74, y: 0.09, w: 0.2, h: 0.035 }, 0.024, { align: "right" }),
+        heading(canvas, theme, "Set the line at the size it deserves.", { x: 0.06, y: 0.2, w: 0.88, h: 0.34 }, 0.104, {
+          lineHeight: 1.04,
+        }, "kinetic"),
+        body(canvas, theme, "Two or three lines of the argument, set at the size you would actually read on a phone.", {
+          x: 0.06,
+          y: 0.59,
+          w: 0.6,
+          h: 0.14,
+        }, 0.03),
+        line(canvas, { x: 0.06, y: 0.77, w: 0.88, h: 0.004 }, theme.panel),
+        stamp(canvas, theme, "Section", { x: 0.06, y: 0.8, w: 0.3, h: 0.03 }, theme.soft),
+        body(canvas, theme, "page 01", { x: 0.64, y: 0.8, w: 0.3, h: 0.03 }, 0.024, { align: "right" }),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.89, w: 0.6, h: 0.04 }),
+      ]),
+  },
+  {
+    id: "pr-band",
+    name: "Accent band",
+    hint: "A full-width colour band holding the one line that matters",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) => {
+      const onAccent = { ...theme, ink: theme.onAccent, soft: theme.onAccent };
+      return document(canvas, theme, [
+        stamp(canvas, theme, "The main point", { x: 0.06, y: 0.1, w: 0.6, h: 0.035 }),
+        body(canvas, theme, "One sentence of setup, above the band.", { x: 0.06, y: 0.16, w: 0.62, h: 0.08 }, 0.03),
+        panel(canvas, { x: 0, y: 0.3, w: 1, h: 0.34 }, theme.accent),
+        heading(canvas, onAccent, "One line, carried by colour.", { x: 0.08, y: 0.35, w: 0.84, h: 0.24 }, 0.098, {
+          align: "center",
+          lineHeight: 1.02,
+        }, "wipe"),
+        body(canvas, theme, "Then the supporting sentence, below the band, in the reading voice.", {
+          x: 0.06,
+          y: 0.7,
+          w: 0.66,
+          h: 0.08,
+        }, 0.03),
+        line(canvas, { x: 0.06, y: 0.82, w: 0.88, h: 0.004 }, theme.panel),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.86, w: 0.6, h: 0.04 }),
+      ]);
+    },
+  },
+  {
+    id: "pr-index",
+    name: "Contents index",
+    hint: "Numbered rows with rules — a table of contents for the idea",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        stamp(canvas, theme, "Contents", { x: 0.06, y: 0.1, w: 0.4, h: 0.035 }),
+        heading(canvas, theme, "Four parts, in order", { x: 0.06, y: 0.16, w: 0.88, h: 0.1 }, 0.06),
+        ...[0, 1, 2, 3].flatMap((index) => {
+          const y = 0.36 + index * 0.135;
+          return [
+            text(
+              canvas,
+              `0${index + 1}`,
+              { x: 0.06, y, w: 0.1, h: 0.04 },
+              {
+                fontFamily: "sans",
+                fontSize: Math.round(canvas.width * 0.024),
+                fontWeight: 600,
+                letterSpacing: 1.2,
+                color: theme.accent,
+              },
+            ),
+            body(canvas, theme, PLACEHOLDER_LINES[index], { x: 0.18, y: y - 0.006, w: 0.6, h: 0.07 }, 0.032, {
+              color: theme.ink,
+              fontWeight: 500,
+            }),
+            body(canvas, theme, `${index + 1}`, { x: 0.82, y: y - 0.006, w: 0.12, h: 0.04 }, 0.026, {
+              align: "right",
+            }),
+            line(canvas, { x: 0.06, y: y + 0.085, w: 0.88, h: 0.004 }, theme.panel),
+          ];
+        }),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.9, w: 0.6, h: 0.04 }),
+      ]),
+  },
+  {
+    id: "pr-cards",
+    name: "Stepped cards",
+    hint: "Three offset panels, the front one in the accent",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        stamp(canvas, theme, "Three steps", { x: 0.06, y: 0.09, w: 0.5, h: 0.035 }),
+        heading(canvas, theme, "Same idea, three moves", { x: 0.06, y: 0.15, w: 0.88, h: 0.09 }, 0.058),
+        panel(canvas, { x: 0.06, y: 0.28, w: 0.8, h: 0.15 }, theme.panel, 0.02),
+        stamp(canvas, theme, "First", { x: 0.1, y: 0.305, w: 0.3, h: 0.028 }, theme.accent === theme.panel ? theme.ink : theme.accent),
+        body(canvas, theme, PLACEHOLDER_SHORT[0], { x: 0.1, y: 0.345, w: 0.66, h: 0.06 }, 0.03, {
+          color: theme.onPanel,
+          fontWeight: 500,
+        }),
+        panel(canvas, { x: 0.12, y: 0.44, w: 0.8, h: 0.15 }, theme.panel, 0.02),
+        stamp(canvas, theme, "Second", { x: 0.16, y: 0.465, w: 0.3, h: 0.028 }, theme.accent === theme.panel ? theme.ink : theme.accent),
+        body(canvas, theme, PLACEHOLDER_SHORT[1], { x: 0.16, y: 0.505, w: 0.66, h: 0.06 }, 0.03, {
+          color: theme.onPanel,
+          fontWeight: 500,
+        }),
+        panel(canvas, { x: 0.18, y: 0.6, w: 0.76, h: 0.18 }, theme.accent, 0.02),
+        stamp(canvas, theme, "Third", { x: 0.22, y: 0.63, w: 0.3, h: 0.028 }, theme.onAccent),
+        body(canvas, theme, PLACEHOLDER_SHORT[3], { x: 0.22, y: 0.675, w: 0.62, h: 0.06 }, 0.032, {
+          color: theme.onAccent,
+          fontWeight: 600,
+        }),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.89, w: 0.6, h: 0.04 }),
+      ]),
+  },
+  {
+    id: "pr-brackets",
+    name: "Bracket frame",
+    hint: "Corner brackets around one centred statement",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) => {
+      const inset = 0.06;
+      const far = 1 - inset;
+      const arm = 0.08;
+      const weight = 0.004;
+      return document(canvas, theme, [
+        line(canvas, { x: inset, y: inset, w: arm, h: weight }, theme.accent),
+        line(canvas, { x: inset, y: inset, w: weight, h: arm }, theme.accent),
+        line(canvas, { x: far - arm, y: inset, w: arm, h: weight }, theme.accent),
+        line(canvas, { x: far, y: inset, w: weight, h: arm }, theme.accent),
+        line(canvas, { x: inset, y: far, w: arm, h: weight }, theme.accent),
+        line(canvas, { x: inset, y: far - arm, w: weight, h: arm }, theme.accent),
+        line(canvas, { x: far - arm, y: far, w: arm, h: weight }, theme.accent),
+        line(canvas, { x: far, y: far - arm, w: weight, h: arm }, theme.accent),
+        stamp(canvas, theme, "A note", { x: 0.24, y: 0.22, w: 0.52, h: 0.03 }, theme.soft, "center"),
+        heading(canvas, theme, "Say it once, and mean it.", { x: 0.14, y: 0.33, w: 0.72, h: 0.24 }, 0.082, {
+          align: "center",
+          lineHeight: 1.08,
+        }, "blur-in"),
+        body(canvas, theme, "One supporting line, centred, no more than two lines long.", { x: 0.18, y: 0.6, w: 0.64, h: 0.07 }, 0.028, {
+          align: "center",
+        }),
+        brandMark(canvas, theme, brand, { x: 0.25, y: 0.78, w: 0.5, h: 0.035 }, "center"),
+      ]);
+    },
+  },
+  {
+    id: "pr-figures",
+    name: "Figure pair",
+    hint: "Two figures side by side, each with its own label",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        stamp(canvas, theme, "Replace both figures with real ones", { x: 0.06, y: 0.1, w: 0.88, h: 0.035 }),
+        heading(canvas, theme, "Two numbers, one story", { x: 0.06, y: 0.17, w: 0.88, h: 0.1 }, 0.062),
+        line(canvas, { x: 0.06, y: 0.32, w: 0.42, h: 0.004 }, theme.ink),
+        heading(canvas, theme, "00", { x: 0.06, y: 0.36, w: 0.4, h: 0.16 }, 0.15, {
+          color: theme.accent,
+          letterSpacing: Math.round(canvas.width * -0.005),
+        }, "pop"),
+        body(canvas, theme, "What the first number counts, over what period, and where it came from.", {
+          x: 0.06,
+          y: 0.56,
+          w: 0.38,
+          h: 0.12,
+        }, 0.028),
+        line(canvas, { x: 0.52, y: 0.32, w: 0.42, h: 0.004 }, theme.ink),
+        heading(canvas, theme, "00", { x: 0.52, y: 0.36, w: 0.4, h: 0.16 }, 0.15, {
+          color: theme.accent,
+          letterSpacing: Math.round(canvas.width * -0.005),
+        }, "pop"),
+        body(canvas, theme, "And what the second counts, stated the same way.", { x: 0.52, y: 0.56, w: 0.38, h: 0.12 }, 0.028),
+        line(canvas, { x: 0.06, y: 0.74, w: 0.88, h: 0.004 }, theme.panel),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.88, w: 0.6, h: 0.04 }),
+      ]),
+  },
+];
+
+/* ------------------------------------------------------------------ *
+ * Premium carousel — 5 families × 6 themes = 30
+ *
+ * The same editorial system as the premium posts, cut into a set: the cover
+ * and the close carry the page marks, and every point repeats the counter so
+ * a reader who lands mid-set knows where they are.
+ * ------------------------------------------------------------------ */
+
+const PREMIUM_CAROUSEL_FAMILIES: ImageFamily[] = [
+  {
+    id: "pcar-cover",
+    name: "Premium cover",
+    hint: "Masthead, a numbered promise, one swipe cue",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.06, y: 0.08, w: 0.88, h: 0.004 }, theme.ink),
+        stamp(canvas, theme, "Swipe for the set", { x: 0.06, y: 0.1, w: 0.5, h: 0.032 }, theme.soft),
+        body(canvas, theme, "01 / 05", { x: 0.7, y: 0.1, w: 0.24, h: 0.032 }, 0.024, { align: "right" }),
+        heading(canvas, theme, "A promise worth five slides.", { x: 0.06, y: 0.24, w: 0.88, h: 0.34 }, 0.09, {
+          lineHeight: 1.04,
+        }, "kinetic"),
+        body(canvas, theme, "Say what the reader can do by the last slide, in one sentence.", {
+          x: 0.06,
+          y: 0.62,
+          w: 0.6,
+          h: 0.12,
+        }, 0.03),
+        line(canvas, { x: 0.06, y: 0.8, w: 0.88, h: 0.004 }, theme.panel),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.87, w: 0.6, h: 0.04 }),
+      ]),
+  },
+  {
+    id: "pcar-point",
+    name: "Premium point",
+    hint: "One numbered point per slide, counter held at the top",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand, beat = 0 }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.06, y: 0.08, w: 0.88, h: 0.004 }, theme.ink),
+        text(
+          canvas,
+          `0${beat + 2}`,
+          { x: 0.06, y: 0.1, w: 0.2, h: 0.05 },
+          {
+            fontFamily: "sans",
+            fontSize: Math.round(canvas.width * 0.03),
+            fontWeight: 600,
+            letterSpacing: Math.round(canvas.width * 0.0016),
+            color: theme.accent,
+          },
+        ),
+        body(canvas, theme, `0${beat + 2} / 05`, { x: 0.7, y: 0.11, w: 0.24, h: 0.03 }, 0.024, { align: "right" }),
+        heading(canvas, theme, CAROUSEL_POINTS[beat].title, { x: 0.06, y: 0.24, w: 0.88, h: 0.3 }, 0.08),
+        body(canvas, theme, CAROUSEL_POINTS[beat].body, { x: 0.06, y: 0.58, w: 0.7, h: 0.14 }),
+        line(canvas, { x: 0.06, y: 0.8, w: 0.88, h: 0.004 }, theme.panel),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.87, w: 0.6, h: 0.04 }),
+      ]),
+  },
+  {
+    id: "pcar-quote",
+    name: "Premium quote",
+    hint: "A pull quote with its attribution on the rule",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        text(
+          canvas,
+          "“",
+          { x: 0.05, y: 0.06, w: 0.16, h: 0.1 },
+          {
+            fontFamily: "display",
+            fontSize: Math.round(canvas.width * 0.16),
+            fontWeight: 500,
+            color: theme.accent,
+            lineHeight: 0.8,
+          },
+          "pop",
+        ),
+        stamp(canvas, theme, "In their words", { x: 0.56, y: 0.1, w: 0.38, h: 0.032 }, theme.soft),
+        heading(canvas, theme, "Use a sentence a customer actually said.", { x: 0.06, y: 0.22, w: 0.86, h: 0.32 }, 0.078, {
+          lineHeight: 1.1,
+        }),
+        line(canvas, { x: 0.06, y: 0.62, w: 0.4, h: 0.004 }, theme.accent),
+        body(canvas, theme, "Name · Role, with their permission", { x: 0.06, y: 0.66, w: 0.7, h: 0.07 }, 0.028, {
+          color: theme.ink,
+          fontWeight: 500,
+        }),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.87, w: 0.6, h: 0.04 }),
+      ]),
+  },
+  {
+    id: "pcar-list",
+    name: "Premium recap",
+    hint: "The whole set on one numbered slide",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.06, y: 0.08, w: 0.88, h: 0.004 }, theme.ink),
+        stamp(canvas, theme, "Recap", { x: 0.06, y: 0.1, w: 0.4, h: 0.032 }),
+        heading(canvas, theme, "Everything, on one slide", { x: 0.06, y: 0.18, w: 0.88, h: 0.1 }, 0.06),
+        ...[0, 1, 2, 3].flatMap((index) => {
+          const y = 0.34 + index * 0.12;
+          return [
+            text(
+              canvas,
+              `0${index + 1}`,
+              { x: 0.06, y, w: 0.1, h: 0.04 },
+              {
+                fontFamily: "sans",
+                fontSize: Math.round(canvas.width * 0.024),
+                fontWeight: 600,
+                letterSpacing: 1.2,
+                color: theme.accent,
+              },
+            ),
+            body(canvas, theme, PLACEHOLDER_LINES[index], { x: 0.18, y: y - 0.006, w: 0.7, h: 0.07 }, 0.03, {
+              color: theme.ink,
+              fontWeight: 500,
+            }),
+            line(canvas, { x: 0.06, y: y + 0.08, w: 0.88, h: 0.004 }, theme.panel),
+          ];
+        }),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.87, w: 0.6, h: 0.04 }),
+      ]),
+  },
+  {
+    id: "pcar-cta",
+    name: "Premium close",
+    hint: "The last slide: one ask, stated once",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.06, y: 0.08, w: 0.88, h: 0.004 }, theme.ink),
+        stamp(canvas, theme, "05 / 05", { x: 0.06, y: 0.1, w: 0.4, h: 0.032 }, theme.soft),
+        heading(canvas, theme, "One thing to do next.", { x: 0.06, y: 0.26, w: 0.88, h: 0.26 }, 0.09),
+        body(canvas, theme, "Restate the benefit in the reader's words, then stop.", {
+          x: 0.06,
+          y: 0.56,
+          w: 0.66,
+          h: 0.1,
+        }, 0.03),
+        cta(canvas, theme, "Save this set", { x: 0.06, y: 0.71, w: 0.5, h: 0.07 }),
+        line(canvas, { x: 0.06, y: 0.85, w: 0.88, h: 0.004 }, theme.panel),
+        brandMark(canvas, theme, brand, { x: 0.06, y: 0.89, w: 0.6, h: 0.04 }),
+      ]),
+  },
+];
+
+/* ------------------------------------------------------------------ *
+ * Premium stories — 4 families × 6 themes = 24
+ *
+ * Story chrome eats the top and bottom of the frame, so every element here
+ * sits between 12% and 86% of the height.
+ * ------------------------------------------------------------------ */
+
+const PREMIUM_STORY_FAMILIES: ImageFamily[] = [
+  {
+    id: "pstory-masthead",
+    name: "Premium story",
+    hint: "A masthead line, one statement, the mark at the foot",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.08, y: 0.13, w: 0.84, h: 0.004 }, theme.ink),
+        stamp(canvas, theme, "Today", { x: 0.08, y: 0.15, w: 0.4, h: 0.032 }),
+        heading(canvas, theme, "One thing worth stopping for.", { x: 0.08, y: 0.28, w: 0.84, h: 0.28 }, 0.088, {}, "kinetic"),
+        body(canvas, theme, "Then a single line of context, and nothing else competing.", { x: 0.08, y: 0.6, w: 0.72, h: 0.1 }, 0.03),
+        line(canvas, { x: 0.08, y: 0.78, w: 0.84, h: 0.004 }, theme.panel),
+        brandMark(canvas, theme, brand, { x: 0.08, y: 0.82, w: 0.6, h: 0.04 }),
+      ]),
+  },
+  {
+    id: "pstory-figure",
+    name: "Premium story figure",
+    hint: "One large figure with the sentence that explains it",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.08, y: 0.13, w: 0.84, h: 0.004 }, theme.ink),
+        stamp(canvas, theme, "Add your own figure", { x: 0.08, y: 0.15, w: 0.7, h: 0.032 }),
+        heading(canvas, theme, "00", { x: 0.08, y: 0.26, w: 0.84, h: 0.26 }, 0.2, {
+          color: theme.accent,
+          letterSpacing: Math.round(canvas.width * -0.006),
+        }, "pop"),
+        line(canvas, { x: 0.08, y: 0.56, w: 0.4, h: 0.004 }, theme.ink),
+        body(canvas, theme, "Say what the number counts, over what period, and where it came from.", {
+          x: 0.08,
+          y: 0.6,
+          w: 0.76,
+          h: 0.14,
+        }, 0.03),
+        brandMark(canvas, theme, brand, { x: 0.08, y: 0.82, w: 0.6, h: 0.04 }),
+      ]),
+  },
+  {
+    id: "pstory-question",
+    name: "Premium story question",
+    hint: "One question and two tap targets",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.08, y: 0.13, w: 0.84, h: 0.004 }, theme.ink),
+        stamp(canvas, theme, "Help us decide", { x: 0.08, y: 0.15, w: 0.7, h: 0.032 }),
+        heading(canvas, theme, "Which one should we make next?", { x: 0.08, y: 0.28, w: 0.84, h: 0.2 }, 0.072, {
+          align: "center",
+        }),
+        panel(canvas, { x: 0.1, y: 0.55, w: 0.8, h: 0.09 }, theme.panel, 0.03),
+        text(
+          canvas,
+          "The first option",
+          { x: 0.1, y: 0.55, w: 0.8, h: 0.09 },
+          {
+            fontFamily: "sans",
+            fontSize: Math.round(canvas.width * 0.03),
+            fontWeight: 600,
+            align: "center",
+            color: theme.onPanel,
+          },
+        ),
+        panel(canvas, { x: 0.1, y: 0.67, w: 0.8, h: 0.09 }, theme.panel, 0.03),
+        text(
+          canvas,
+          "The second option",
+          { x: 0.1, y: 0.67, w: 0.8, h: 0.09 },
+          {
+            fontFamily: "sans",
+            fontSize: Math.round(canvas.width * 0.03),
+            fontWeight: 600,
+            align: "center",
+            color: theme.onPanel,
+          },
+        ),
+        brandMark(canvas, theme, brand, { x: 0.25, y: 0.82, w: 0.5, h: 0.04 }, "center"),
+      ]),
+  },
+  {
+    id: "pstory-link",
+    name: "Premium story link",
+    hint: "A headline with the link bar held above the chrome",
+    category: "Premium",
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      document(canvas, theme, [
+        line(canvas, { x: 0.08, y: 0.13, w: 0.84, h: 0.004 }, theme.ink),
+        stamp(canvas, theme, "New on the site", { x: 0.08, y: 0.15, w: 0.6, h: 0.032 }),
+        heading(canvas, theme, "Read the whole thing.", { x: 0.08, y: 0.26, w: 0.84, h: 0.24 }, 0.086),
+        body(canvas, theme, "One line on why it is worth the tap.", { x: 0.08, y: 0.53, w: 0.72, h: 0.08 }, 0.03),
+        panel(canvas, { x: 0.08, y: 0.68, w: 0.84, h: 0.08 }, theme.accent, 0.02),
+        text(
+          canvas,
+          "Link in bio",
+          { x: 0.08, y: 0.68, w: 0.84, h: 0.08 },
+          {
+            fontFamily: "sans",
+            fontSize: Math.round(canvas.width * 0.028),
+            fontWeight: 600,
+            align: "center",
+            color: theme.onAccent,
+          },
+          "slide-left",
+        ),
+        brandMark(canvas, theme, brand, { x: 0.08, y: 0.82, w: 0.6, h: 0.04 }),
+      ]),
+  },
+];
+
+/* ------------------------------------------------------------------ *
  * Video templates
  * ------------------------------------------------------------------ */
 
@@ -1940,17 +2551,181 @@ const MOTION_FAMILIES: VideoFamily[] = [
 ];
 
 /* ------------------------------------------------------------------ *
+ * Premium motion — 6 families × 5 themes = 30
+ *
+ * Motion graphics rather than talking cards: every cut is choreographed in
+ * two or three beats, type enters on its own cue, and a single accent move
+ * (a wipe, a bar, a bracket) carries the eye between statements.
+ * ------------------------------------------------------------------ */
+
+const PREMIUM_MOTION_FAMILIES: VideoFamily[] = [
+  {
+    id: "pv-stack",
+    name: "Kinetic stack",
+    hint: "Three lines land one after another, then the mark",
+    category: "Premium motion",
+    duration: 10,
+    previewTime: 3.4,
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      scene(canvas, theme, 10, [
+        toClip(stamp(canvas, theme, "Three beats", { x: 0.08, y: 0.1, w: 0.5, h: 0.035 }), 0.3, 9.2),
+        toClip(heading(canvas, theme, "Say it.", { x: 0.08, y: 0.24, w: 0.84, h: 0.16 }, 0.098, {}, "kinetic"), 0.4, 2.2),
+        toClip(heading(canvas, theme, "Then say it again.", { x: 0.08, y: 0.42, w: 0.84, h: 0.16 }, 0.098, {}, "kinetic"), 2.9, 2.4),
+        toClip(heading(canvas, theme, "Then stop.", { x: 0.08, y: 0.6, w: 0.84, h: 0.16 }, 0.098, {}, "blur-in"), 5.6, 2.4),
+        toClip(panel(canvas, { x: 0.08, y: 0.8, w: 0.3, h: 0.008 }, theme.accent, 0, "wipe"), 4.6, 4.6),
+        toClip(brandMark(canvas, theme, brand, { x: 0.08, y: 0.86, w: 0.5, h: 0.04 }), 0.4, 9.0),
+      ]),
+  },
+  {
+    id: "pv-progress",
+    name: "Progress sweep",
+    hint: "A figure, then three bars filling in behind it",
+    category: "Premium motion",
+    duration: 9,
+    previewTime: 3.2,
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      scene(canvas, theme, 9, [
+        toClip(stamp(canvas, theme, "Where it stands", { x: 0.08, y: 0.1, w: 0.6, h: 0.035 }), 0.3, 8.4),
+        toClip(heading(canvas, theme, "00%", { x: 0.08, y: 0.18, w: 0.84, h: 0.2 }, 0.17, {
+          color: theme.accent,
+          letterSpacing: Math.round(canvas.width * -0.005),
+        }, "pop"), 0.4, 3.4),
+        toClip(panel(canvas, { x: 0.08, y: 0.5, w: 0.84, h: 0.012 }, theme.panel, 0), 0.3, 8.4),
+        toClip(panel(canvas, { x: 0.08, y: 0.5, w: 0.84, h: 0.012 }, theme.accent, 0, "wipe"), 2.0, 6.4),
+        toClip(body(canvas, theme, "Say what the figure counts, and over what period.", { x: 0.08, y: 0.56, w: 0.7, h: 0.07 }, 0.03), 1.6, 6.8),
+        toClip(brandMark(canvas, theme, brand, { x: 0.08, y: 0.86, w: 0.5, h: 0.04 }), 0.4, 8.4),
+      ]),
+  },
+  {
+    id: "pv-chapters",
+    name: "Chapter card",
+    hint: "Three numbered chapters, one every three seconds",
+    category: "Premium motion",
+    duration: 10,
+    previewTime: 7.4,
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      scene(canvas, theme, 10, [
+        toClip(stamp(canvas, theme, "Chapters", { x: 0.08, y: 0.1, w: 0.5, h: 0.035 }), 0.4, 9.2),
+        ...[0, 1, 2].flatMap((index) => {
+          const y = 0.22 + index * 0.2;
+          const start = 0.6 + index * 2.7;
+          // Chapters accumulate: the card builds into a contents list instead of
+          // leaving one lonely number on an empty frame.
+          return [
+            toClip(
+              heading(canvas, theme, `0${index + 1}`, { x: 0.08, y, w: 0.2, h: 0.14 }, 0.1, {
+                color: theme.accent,
+              }, "pop"),
+              start,
+              10 - start,
+            ),
+            toClip(
+              body(canvas, theme, PLACEHOLDER_LINES[index], { x: 0.3, y: y + 0.02, w: 0.6, h: 0.07 }, 0.03, {
+                color: theme.ink,
+                fontWeight: 500,
+              }),
+              start + 0.3,
+              10 - start - 0.3,
+            ),
+          ];
+        }),
+        toClip(line(canvas, { x: 0.08, y: 0.82, w: 0.84, h: 0.004 }, theme.panel), 0.4, 9.2),
+        toClip(brandMark(canvas, theme, brand, { x: 0.08, y: 0.86, w: 0.5, h: 0.04 }), 0.6, 9.0),
+      ]),
+  },
+  {
+    id: "pv-lower",
+    name: "Lower third system",
+    hint: "A name, a role, and the bar that lands under them",
+    category: "Premium motion",
+    duration: 8,
+    previewTime: 3.0,
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      scene(canvas, theme, 8, [
+        toClip(heading(canvas, theme, "The name", { x: 0.08, y: 0.26, w: 0.84, h: 0.16 }, 0.09, {}, "blur-in"), 0.3, 5.2),
+        toClip(body(canvas, theme, "The role, and the one line of context worth keeping.", { x: 0.08, y: 0.44, w: 0.74, h: 0.07 }, 0.03), 1.0, 4.4),
+        toClip(panel(canvas, { x: 0.08, y: 0.74, w: 0.56, h: 0.052 }, theme.accent, 0.01, "lower-third"), 0.8, 6.4),
+        toClip(text(canvas, "Name · Role", { x: 0.1, y: 0.74, w: 0.52, h: 0.052 }, {
+          fontFamily: "sans",
+          fontSize: Math.round(canvas.width * 0.024),
+          fontWeight: 600,
+          color: theme.onAccent,
+        }, "lower-third"), 1.2, 6.0),
+        toClip(brandMark(canvas, theme, brand, { x: 0.08, y: 0.86, w: 0.5, h: 0.04 }), 0.4, 7.4),
+      ]),
+  },
+  {
+    id: "pv-split",
+    name: "Split reveal",
+    hint: "A colour panel holds one half, the argument types on the other",
+    category: "Premium motion",
+    duration: 10,
+    previewTime: 4.6,
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) => {
+      const onAccent = { ...theme, ink: theme.onAccent, soft: theme.onAccent };
+      return scene(canvas, theme, 10, [
+        toClip(panel(canvas, { x: 0, y: 0, w: 0.42, h: 1 }, theme.accent, 0, "slide-right"), 0, 10),
+        toClip(stamp(canvas, onAccent, "The reveal", { x: 0.05, y: 0.1, w: 0.32, h: 0.03 }, theme.onAccent), 0.4, 9.4),
+        toClip(heading(canvas, onAccent, "The left side holds the frame.", { x: 0.05, y: 0.24, w: 0.32, h: 0.3 }, 0.05, {
+          lineHeight: 1.1,
+        }, "fade-up"), 0.8, 8.8),
+        toClip(heading(canvas, theme, "The right side makes the argument.", { x: 0.5, y: 0.26, w: 0.44, h: 0.24 }, 0.058, {}, "typewriter"), 1.4, 7.8),
+        toClip(body(canvas, theme, "Then the sentence that supports it, three lines at most.", {
+          x: 0.5,
+          y: 0.54,
+          w: 0.44,
+          h: 0.16,
+        }, 0.028), 2.4, 6.8),
+        toClip(cta(canvas, theme, "Read the rest", { x: 0.5, y: 0.76, w: 0.38, h: 0.07 }), 3.2, 5.8),
+        toClip(brandMark(canvas, onAccent, brand, { x: 0.05, y: 0.86, w: 0.3, h: 0.04 }), 0.6, 9.0),
+      ]);
+    },
+  },
+  {
+    id: "pv-lockup",
+    name: "Logo lockup",
+    hint: "Hairlines close in around the name and its one line",
+    category: "Premium motion",
+    duration: 8,
+    previewTime: 3.6,
+    themes: PREMIUM_SIX,
+    build: ({ canvas, theme, brand }) =>
+      scene(canvas, theme, 8, [
+        toClip(line(canvas, { x: 0.1, y: 0.3, w: 0.8, h: 0.004 }, theme.panel), 0.3, 7.4),
+        toClip(line(canvas, { x: 0.1, y: 0.7, w: 0.8, h: 0.004 }, theme.panel), 0.6, 7.2),
+        toClip(heading(canvas, theme, brand || "Your brand", { x: 0.1, y: 0.36, w: 0.8, h: 0.16 }, 0.098, {
+          align: "center",
+        }, "pop"), 0.8, 6.4),
+        toClip(body(canvas, theme, "The one line that says what you do.", { x: 0.14, y: 0.55, w: 0.72, h: 0.06 }, 0.03, {
+          align: "center",
+        }), 1.6, 5.6),
+        toClip(dot(canvas, { x: 0.47, y: 0.63, w: 0.06, h: 0.034 }, theme.accent), 0.5, 7.2),
+      ]),
+  },
+];
+
+/* ------------------------------------------------------------------ *
  * Published catalogs
  * ------------------------------------------------------------------ */
 
 export const POST_TEMPLATES = expandImages(POST_FAMILIES);
+export const PREMIUM_POST_TEMPLATES = expandImages(PREMIUM_POST_FAMILIES);
 export const CAROUSEL_TEMPLATES = expandImages(CAROUSEL_FAMILIES);
+export const PREMIUM_CAROUSEL_TEMPLATES = expandImages(PREMIUM_CAROUSEL_FAMILIES);
 export const STORY_TEMPLATES = expandImages(STORY_FAMILIES);
+export const PREMIUM_STORY_TEMPLATES = expandImages(PREMIUM_STORY_FAMILIES);
 export const PRODUCT_TEMPLATES = expandImages(PRODUCT_FAMILIES);
 export const SEASONAL_TEMPLATES = expandImages(SEASONAL_FAMILIES);
-export const CATALOG_AD_TEMPLATES = expandAds(AD_FAMILIES);
+export const PREMIUM_AD_TEMPLATES = expandAds(PREMIUM_AD_FAMILIES);
+export const CATALOG_AD_TEMPLATES = [...expandAds(AD_FAMILIES), ...PREMIUM_AD_TEMPLATES];
 export const VIDEO_AD_TEMPLATES = expandVideos(VIDEO_AD_FAMILIES);
 export const MOTION_TEMPLATES = expandVideos(MOTION_FAMILIES);
+export const PREMIUM_MOTION_TEMPLATES = expandVideos(PREMIUM_MOTION_FAMILIES);
 
 /** The same ad layouts, offered inside the image studio's gallery. */
 const AD_AS_IMAGES: StudioTemplate[] = CATALOG_AD_TEMPLATES.map((template) => ({
@@ -1969,6 +2744,9 @@ export const IMAGE_TEMPLATES: StudioTemplate[] = [
   ...AD_AS_IMAGES,
   ...PRODUCT_TEMPLATES,
   ...SEASONAL_TEMPLATES,
+  ...PREMIUM_POST_TEMPLATES,
+  ...PREMIUM_CAROUSEL_TEMPLATES,
+  ...PREMIUM_STORY_TEMPLATES,
 ];
 
 export const AD_TEMPLATES: AdTemplate[] = [...ESSENTIAL_AD_TEMPLATES, ...CATALOG_AD_TEMPLATES];
@@ -1977,6 +2755,7 @@ export const VIDEO_TEMPLATES: VideoTemplate[] = [
   ...ESSENTIAL_VIDEO_TEMPLATES,
   ...VIDEO_AD_TEMPLATES,
   ...MOTION_TEMPLATES,
+  ...PREMIUM_MOTION_TEMPLATES,
 ];
 
 /**
@@ -1988,21 +2767,25 @@ export function carouselSlides(
   templateId: string,
   input: TemplateInput,
 ): { label: string; document: StudioImageDocument }[] | null {
-  const match = /^car-(cover|point|quote|list|cta)-([a-z]+)$/.exec(templateId);
+  // Both the house carousel and the premium one build the same five-slide
+  // shape; the id prefix picks which family set supplies the slides.
+  const match = /^(p?car)-(cover|point|quote|list|cta)-([a-z]+)$/.exec(templateId);
   if (!match) return null;
-  const theme = THEME_BY_ID.get(match[2]);
+  const theme = THEME_BY_ID.get(match[3]);
   if (!theme) return null;
 
+  const prefix = match[1];
+  const families = prefix === "pcar" ? PREMIUM_CAROUSEL_FAMILIES : CAROUSEL_FAMILIES;
   const context = { canvas: input.canvas, theme, brand: input.businessName };
-  const build = (id: string, beat?: number) =>
-    CAROUSEL_FAMILIES.find((family) => family.id === id)?.build({ ...context, beat }) ?? null;
+  const build = (suffix: string, beat?: number) =>
+    families.find((family) => family.id === `${prefix}-${suffix}`)?.build({ ...context, beat }) ?? null;
 
-  const cover = build("car-cover");
-  const close = build("car-cta");
+  const cover = build("cover");
+  const close = build("cta");
   if (!cover || !close) return null;
 
   const points = [0, 1, 2]
-    .map((beat) => build("car-point", beat))
+    .map((beat) => build("point", beat))
     .filter((document): document is StudioImageDocument => document !== null);
 
   return [

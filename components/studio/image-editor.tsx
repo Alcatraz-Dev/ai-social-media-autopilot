@@ -698,7 +698,7 @@ export function ImageEditor({
               >
                 <Star className={cn("size-3", isSaved && "fill-current")} aria-hidden />
               </button>
-              {template.category === "Carousel" && (
+              {(template.category === "Carousel" || template.id.startsWith("pcar-")) && (
                 <div className="mt-1 grid grid-cols-2 gap-1">
                   <button
                     type="button"

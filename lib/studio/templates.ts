@@ -212,7 +212,8 @@ export type TemplateCategory =
   | "Stories"
   | "Image ads"
   | "Product"
-  | "Seasonal";
+  | "Seasonal"
+  | "Premium";
 
 export interface StudioTemplate {
   id: string;

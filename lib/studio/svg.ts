@@ -118,7 +118,14 @@ function shapeElement(element: StudioElement): string {
     return `<ellipse cx="${element.x + element.width / 2}" cy="${element.y + element.height / 2}" rx="${element.width / 2}" ry="${element.height / 2}" fill="${escapeXml(shape.fill)}" ${stroke} />`;
   }
   if (shape.type === "line") {
-    return `<rect x="${element.x}" y="${element.y}" width="${element.width}" height="${Math.max(2, shape.strokeWidth || 4)}" fill="${escapeXml(shape.fill)}" />`;
+    // A rule runs along its long axis. Drawing every line horizontally turned
+    // the vertical edges of framed layouts into 4px dots, so orientation is
+    // taken from the box and the stroke only sets the thickness.
+    const thickness = Math.max(2, shape.strokeWidth || 4);
+    if (element.height > element.width) {
+      return `<rect x="${element.x}" y="${element.y}" width="${thickness}" height="${element.height}" fill="${escapeXml(shape.fill)}" />`;
+    }
+    return `<rect x="${element.x}" y="${element.y}" width="${element.width}" height="${thickness}" fill="${escapeXml(shape.fill)}" />`;
   }
   return `<rect x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" rx="${element.radius}" fill="${escapeXml(shape.fill)}" ${stroke} />`;
 }
