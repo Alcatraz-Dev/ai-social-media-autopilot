@@ -156,7 +156,7 @@ function SetupCard({ platform }: { platform: "tiktok" | "threads" }) {
  * not been granted that permission for this account. Nothing in the request can
  * change that, so the screen says where the switch actually lives.
  */
-function ThreadsPermissionHelp({ appId }: { appId?: string }) {
+function ThreadsPermissionHelp({ appId, detail }: { appId?: string; detail?: string }) {
   const steps = [
     <>
       Open the Meta app → <strong className="font-medium text-foreground">App roles → Roles</strong> and add
@@ -204,6 +204,14 @@ function ThreadsPermissionHelp({ appId }: { appId?: string }) {
           </p>
         </div>
       </div>
+      {detail && (
+        <div className="border-t border-border px-4 py-2.5">
+          <p className="label-caps mb-1">Meta&apos;s exact answer</p>
+          <p className="break-words font-mono text-[11px] leading-relaxed text-foreground">
+            {detail}
+          </p>
+        </div>
+      )}
       <ol className="space-y-2.5 px-4 py-3.5">
         {steps.map((step, index) => (
           <li key={index} className="flex gap-2.5 text-[12px] leading-relaxed text-muted-foreground">
@@ -214,6 +222,20 @@ function ThreadsPermissionHelp({ appId }: { appId?: string }) {
           </li>
         ))}
       </ol>
+      <p className="border-t border-border px-4 py-2.5 text-[11.5px] leading-relaxed text-muted-foreground">
+        {appId && (
+          <>
+            This flow runs the Threads app whose App ID is{" "}
+            <code className="rounded bg-muted px-1 py-0.5 font-mono text-[10.5px]">{appId}</code>. If
+            that is not the app you are editing, <code className="font-mono text-[10.5px]">THREADS_CLIENT_ID</code>{" "}
+            points at a different one. Use the Threads App ID and Secret from the Threads API
+            settings, not the Facebook app&apos;s pair.{" "}
+          </>
+        )}
+        <code className="font-mono text-[10.5px]">threads_basic</code> alone is enough to finish the token
+        exchange; <code className="font-mono text-[10.5px]">threads_content_publish</code> only matters for
+        publishing.
+      </p>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border px-4 py-2.5 text-[11.5px]">
         <a
           href={
@@ -244,7 +266,7 @@ function ThreadsPermissionHelp({ appId }: { appId?: string }) {
 export default async function ConnectPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; platform?: string }>;
+  searchParams: Promise<{ error?: string; platform?: string; detail?: string }>;
 }) {
   const params = await searchParams;
   // Threads is connected by this app, so its readiness is the app credentials
@@ -284,7 +306,10 @@ export default async function ConnectPage({
       />
 
       {params.error === "threads_permission" ? (
-        <ThreadsPermissionHelp appId={threadsCredentials()?.clientId} />
+        <ThreadsPermissionHelp
+          appId={threadsCredentials()?.clientId}
+          detail={params.detail ? decodeURIComponent(params.detail) : undefined}
+        />
       ) : (
         params.error && (
           <div className="mb-5 rounded-lg border border-[var(--danger-ink)]/20 bg-[var(--danger-soft)] px-4 py-3 text-[12.5px] text-[var(--danger-ink)]">

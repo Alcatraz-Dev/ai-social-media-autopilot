@@ -574,6 +574,7 @@ export function VideoEditor({
 
   const templateQueryText = templateQuery.trim().toLowerCase();
   const savedSet = useMemo(() => new Set(saved), [saved]);
+  const savedRank = useMemo(() => new Map(saved.map((id, index) => [id, index])), [saved]);
   const recentRank = useMemo(() => new Map(recent.map((id, index) => [id, index])), [recent]);
 
   const visibleTemplates = templatePreviews
@@ -594,11 +595,21 @@ export function VideoEditor({
         `${template.name} ${template.hint} ${template.category}`.toLowerCase().includes(templateQueryText);
       return matchesCategory && matchesLength && matchesQuery;
     })
-    .sort((a, b) =>
-      templateCategory === "Recent"
-        ? (recentRank.get(a.template.id) ?? 0) - (recentRank.get(b.template.id) ?? 0)
-        : 0,
-    );
+    .sort((a, b) => {
+      if (templateCategory === "Recent") {
+        return (recentRank.get(a.template.id) ?? 0) - (recentRank.get(b.template.id) ?? 0);
+      }
+      if (templateCategory !== "All") return 0;
+      // On the unfiltered library, favourites lead: saved (newest first), then recent.
+      const weight = (id: string) => {
+        const savedAt = savedRank.get(id);
+        if (savedAt !== undefined) return savedAt;
+        const recentAt = recentRank.get(id);
+        if (recentAt !== undefined) return 100 + recentAt;
+        return 1000;
+      };
+      return weight(a.template.id) - weight(b.template.id);
+    });
   const shownTemplates = visibleTemplates.slice(0, templateLimit);
   const remainingTemplates = visibleTemplates.length - shownTemplates.length;
 
@@ -668,6 +679,12 @@ export function VideoEditor({
       <p className="px-0.5 text-[10px] text-muted-foreground numeral">
         {visibleTemplates.length} of {templatePreviews.length} templates
       </p>
+
+      {templateCategory === "All" && (saved.length > 0 || recent.length > 0) && (
+        <p className="px-0.5 text-[10px] text-muted-foreground">
+          {saved.length > 0 ? "Saved templates appear first." : "Recently used templates come first."}
+        </p>
+      )}
 
       <div className="grid gap-2">
         {shownTemplates.map(({ template, document }) => {

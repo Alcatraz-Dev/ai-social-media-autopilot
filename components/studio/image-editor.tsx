@@ -33,7 +33,7 @@ import { toast } from "sonner";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { useStudioHistory } from "@/hooks/use-studio-history";
-import { createStudioProject, saveStudioProject } from "@/app/dashboard/actions/studio";
+import { createCarouselSet, createReviewLink, saveStudioProject } from "@/app/dashboard/actions/studio";
 import { carouselSlides, IMAGE_TEMPLATES } from "@/lib/studio/template-catalog";
 import { useTemplateUsage } from "@/lib/studio/template-usage";
 import {
@@ -127,6 +127,8 @@ export function ImageEditor({
   // The library is deliberately large; a screen's worth is mounted at a time.
   const [templateLimit, setTemplateLimit] = useState(24);
   const [buildingSet, setBuildingSet] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const [downloading, setDownloading] = useState<{ id: string; kind: "zip" | "strip" } | null>(
     null,
   );
@@ -461,6 +463,7 @@ export function ImageEditor({
 
   const templateQueryText = templateQuery.trim().toLowerCase();
   const savedSet = useMemo(() => new Set(saved), [saved]);
+  const savedRank = useMemo(() => new Map(saved.map((id, index) => [id, index])), [saved]);
   const recentRank = useMemo(() => new Map(recent.map((id, index) => [id, index])), [recent]);
 
   const visibleTemplates = templatePreviews
@@ -478,11 +481,21 @@ export function ImageEditor({
         `${template.name} ${template.hint} ${template.category}`.toLowerCase().includes(templateQueryText);
       return matchesCategory && matchesQuery;
     })
-    .sort((a, b) =>
-      templateCategory === "Recent"
-        ? (recentRank.get(a.template.id) ?? 0) - (recentRank.get(b.template.id) ?? 0)
-        : 0,
-    );
+    .sort((a, b) => {
+      if (templateCategory === "Recent") {
+        return (recentRank.get(a.template.id) ?? 0) - (recentRank.get(b.template.id) ?? 0);
+      }
+      if (templateCategory !== "All") return 0;
+      // On the unfiltered library, favourites lead: saved (newest first), then recent.
+      const weight = (id: string) => {
+        const savedAt = savedRank.get(id);
+        if (savedAt !== undefined) return savedAt;
+        const recentAt = recentRank.get(id);
+        if (recentAt !== undefined) return 100 + recentAt;
+        return 1000;
+      };
+      return weight(a.template.id) - weight(b.template.id);
+    });
   const shownTemplates = visibleTemplates.slice(0, templateLimit);
   const remainingTemplates = visibleTemplates.length - shownTemplates.length;
 
@@ -496,24 +509,38 @@ export function ImageEditor({
     if (!slides) return;
     setBuildingSet(templateId);
     try {
-      let firstId: string | null = null;
-      for (const slide of slides) {
-        const result = await createStudioProject({
-          kind: "image",
-          name: `${name} · ${slide.label}`.slice(0, 120),
-          source: "template",
-          document: slide.document,
-        });
-        if (!result.ok) {
-          toast.error(result.error);
-          return;
-        }
-        if (!firstId) firstId = result.id;
+      const result = await createCarouselSet({
+        name: name || "Carousel",
+        slides: slides.map((slide) => ({ label: slide.label, document: slide.document })),
+      });
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
       }
       toast.success(`${slides.length} slides created`);
-      if (firstId) router.push(`/dashboard/post-studio/${firstId}`);
+      router.push(`/dashboard/post-studio/${result.ids[0]}`);
     } finally {
       setBuildingSet(null);
+    }
+  };
+
+  /** Copies a signed, expiring link a client can open without an account. */
+  const copyReviewLink = async () => {
+    setReviewing(true);
+    try {
+      const result = await createReviewLink(project.id);
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      await navigator.clipboard.writeText(`${window.location.origin}${result.path}`);
+      setLinkCopied(true);
+      toast.success("Review link copied");
+      window.setTimeout(() => setLinkCopied(false), 2500);
+    } catch {
+      toast.error("The link could not be copied. Copy it from the address bar of the review page.");
+    } finally {
+      setReviewing(false);
     }
   };
 
@@ -621,6 +648,12 @@ export function ImageEditor({
       <p className="px-0.5 text-[10px] text-muted-foreground numeral">
         {visibleTemplates.length} of {templatePreviews.length} layouts
       </p>
+
+      {templateCategory === "All" && (saved.length > 0 || recent.length > 0) && (
+        <p className="px-0.5 text-[10px] text-muted-foreground">
+          {saved.length > 0 ? "Saved layouts appear first." : "Recently used layouts come first."}
+        </p>
+      )}
 
       <div className="grid gap-2">
         {shownTemplates.map(({ template, document }) => {
@@ -792,6 +825,36 @@ export function ImageEditor({
             className="w-full max-w-[420px] truncate rounded border border-transparent px-1 text-[15px] font-medium tracking-[-0.01em] outline-none transition-colors hover:border-border focus-visible:border-ring"
           />
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 text-[10.5px] text-muted-foreground">
+            {doc.set && doc.set.total > 1 && (
+              <span className="flex items-center gap-1.5">
+                <span className="numeral">
+                  Slide {doc.set.index + 1} of {doc.set.total}
+                </span>
+                <button
+                  type="button"
+                  disabled={doc.set.index === 0}
+                  onClick={() => {
+                    const previous = doc.set?.ids[doc.set.index - 1];
+                    if (previous) router.push(`/dashboard/post-studio/${previous}`);
+                  }}
+                  className="font-medium underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={doc.set.index >= doc.set.total - 1}
+                  onClick={() => {
+                    const next = doc.set?.ids[doc.set.index + 1];
+                    if (next) router.push(`/dashboard/post-studio/${next}`);
+                  }}
+                  className="font-medium underline decoration-dotted underline-offset-2 transition-colors hover:text-foreground disabled:opacity-40"
+                >
+                  Next
+                </button>
+                <span aria-hidden>·</span>
+              </span>
+            )}
             <span className="numeral">
               {doc.canvas.width}×{doc.canvas.height}
             </span>
@@ -834,6 +897,21 @@ export function ImageEditor({
             <Redo2 className="size-4" />
           </button>
           <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />
+          {doc.set && doc.set.total > 1 && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void copyReviewLink()}
+              disabled={reviewing}
+            >
+              {reviewing ? (
+                <Loader2 className="size-3 animate-spin" aria-hidden />
+              ) : (
+                <Copy className="size-3" aria-hidden />
+              )}
+              {linkCopied ? "Link copied" : "Review link"}
+            </Button>
+          )}
           <Button size="sm" onClick={() => setExporting(true)}>
             <Upload className="size-3" aria-hidden /> Export
           </Button>

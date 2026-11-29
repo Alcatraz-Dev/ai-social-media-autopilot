@@ -126,11 +126,28 @@ export const canvasSchema = z.object({
 
 export type StudioCanvas = z.infer<typeof canvasSchema>;
 
+/**
+ * A carousel set is five ordinary image projects that know about each other.
+ * The membership lives in each slide's document so slide navigation and review
+ * links need no extra table, and every slide stays editable on its own.
+ */
+export const setInfoSchema = z.object({
+  id: z.string().min(1).max(64),
+  index: z.number().int().min(0).default(0),
+  total: z.number().int().min(1).max(12).default(1),
+  ids: z.array(z.string().min(1)).max(12).default([]),
+  label: z.string().max(40).default(""),
+});
+
+export type StudioSetInfo = z.infer<typeof setInfoSchema>;
+
 export const imageDocumentSchema = z.object({
   kind: z.literal("image"),
   version: z.literal(1).default(1),
   canvas: canvasSchema,
   elements: z.array(elementSchema).max(60).default([]),
+  /** Present only when this slide belongs to a carousel set. */
+  set: setInfoSchema.nullable().optional(),
 });
 
 export const videoDocumentSchema = z.object({

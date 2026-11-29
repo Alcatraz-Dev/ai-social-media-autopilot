@@ -18,6 +18,9 @@ export default auth.middleware({
     "/reset-password",
     "/privacy",
     "/terms",
+    // Review links carry their own signature; no account should be needed to
+    // look at a set someone sent over.
+    "/review",
     "/api",
   ],
 });

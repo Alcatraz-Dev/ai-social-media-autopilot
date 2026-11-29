@@ -170,29 +170,57 @@ export async function complete(options: CompleteOptions): Promise<CompletionResu
     maxRetries: 1,
   });
 
-  let completion: OpenAI.Chat.Completions.ChatCompletion;
-  try {
-    completion = await client.chat.completions.create({
-      model,
-      max_tokens: maxTokens,
-      temperature,
-      ...(options.json ? { response_format: { type: "json_object" as const } } : {}),
-      messages: [
-        { role: "system", content: options.system },
-        { role: "user", content: options.prompt },
-      ],
-    });
-  } catch (error) {
-    if (error instanceof OpenAI.APIError) {
-      throw new AiRequestError(error.message, error.status);
+  const ask = async (budget: number) => {
+    try {
+      return await client.chat.completions.create({
+        model,
+        max_tokens: budget,
+        temperature,
+        ...(options.json ? { response_format: { type: "json_object" as const } } : {}),
+        messages: [
+          { role: "system", content: options.system },
+          { role: "user", content: options.prompt },
+        ],
+      });
+    } catch (error) {
+      if (error instanceof OpenAI.APIError) {
+        throw new AiRequestError(error.message, error.status);
+      }
+      throw new AiRequestError(
+        error instanceof Error ? error.message : "The AI provider request failed.",
+      );
     }
-    throw new AiRequestError(
-      error instanceof Error ? error.message : "The AI provider request failed.",
-    );
+  };
+
+  let completion = await ask(maxTokens);
+  let text = readMessageText(completion);
+  let finishReason = completion.choices?.[0]?.finish_reason ?? null;
+
+  // A reasoning model reached through the free router often spends the whole
+  // ceiling thinking and returns no text at all: finish_reason is "length" and
+  // the content is empty. One retry with room for the actual answer fixes it.
+  if (!text && finishReason === "length") {
+    const escalated = Math.min(maxTokens * 4, 8000);
+    if (escalated > maxTokens) {
+      completion = await ask(escalated);
+      text = readMessageText(completion);
+      finishReason = completion.choices?.[0]?.finish_reason ?? null;
+    }
   }
 
-  const text = completion.choices?.[0]?.message?.content?.trim() ?? "";
-  if (!text) throw new AiRequestError("The AI provider returned an empty response.");
+  if (!text) {
+    const answeredModel = completion.model || model;
+    const reasoned = hasReasoning(completion);
+    throw new AiRequestError(
+      finishReason === "length"
+        ? `The AI model (${answeredModel}) used its entire token budget before writing an answer. ${
+            reasoned
+              ? "That is a reasoning model: choose a non-reasoning model in Settings → AI, or point AI_DEFAULT_MODEL at one."
+              : "Raise the token budget or choose a smaller model."
+          }`
+        : `The AI model (${answeredModel}) returned no text. Choose another model in Settings → AI — the configured default (${serverEnv.ai.model ?? "unset"}) can route to a model that cannot answer this request.`,
+    );
+  }
 
   const result: CompletionResult = {
     text,
@@ -212,6 +240,32 @@ export async function complete(options: CompleteOptions): Promise<CompletionResu
   }
 
   return result;
+}
+
+/** Chat content is a string, but gateways and reasoning models send parts. */
+function readMessageText(completion: OpenAI.Chat.Completions.ChatCompletion): string {
+  const content = completion.choices?.[0]?.message?.content as unknown;
+  if (typeof content === "string") return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        const text = (part as { text?: unknown } | null)?.text;
+        return typeof text === "string" ? text : "";
+      })
+      .join("")
+      .trim();
+  }
+  return "";
+}
+
+/** OpenRouter-style providers expose the thinking separately from the answer. */
+function hasReasoning(completion: OpenAI.Chat.Completions.ChatCompletion): boolean {
+  const message = completion.choices?.[0]?.message as unknown as
+    | { reasoning?: unknown; reasoning_content?: unknown }
+    | undefined;
+  const value = message?.reasoning ?? message?.reasoning_content;
+  return typeof value === "string" && value.trim().length > 0;
 }
 
 async function assertBudget(workspaceId?: string) {

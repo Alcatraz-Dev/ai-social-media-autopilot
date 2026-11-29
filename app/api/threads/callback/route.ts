@@ -34,10 +34,13 @@ export async function GET(request: Request) {
     response.cookies.delete(THREADS_STATE_COOKIE);
     return response;
   };
-  const setupError = (code: string) => {
+  const setupError = (code: string, detail?: string) => {
     const target = new URL("/dashboard/accounts/connect", url.origin);
     target.searchParams.set("error", code);
     target.searchParams.set("platform", "threads");
+    // Meta's own sentence is the fastest way to tell a role problem from a
+    // credentials problem, so it travels with the redirect.
+    if (detail) target.searchParams.set("detail", detail.slice(0, 300));
     const response = NextResponse.redirect(target);
     response.cookies.delete(THREADS_STATE_COOKIE);
     return response;
@@ -88,7 +91,7 @@ export async function GET(request: Request) {
     const message = error instanceof ThreadsApiError ? error.message : "The token exchange failed.";
     console.warn("[socialiq] Threads connect failed:", message);
     const kind = classifyThreadsError(message);
-    if (kind === "permission" || kind === "review") return setupError("threads_permission");
+    if (kind === "permission" || kind === "review") return setupError("threads_permission", message);
     if (kind === "expired") return setupError("threads_code");
     if (kind === "rate") return setupError("threads_rate");
     // Unknown provider failure: keep a short detail so it can be diagnosed.

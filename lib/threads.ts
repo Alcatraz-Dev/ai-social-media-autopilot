@@ -12,11 +12,18 @@ import { createOAuthState, verifyOAuthState } from "@/lib/oauth-state";
  * API: OAuth code exchange, long-lived tokens, profile lookup and publishing.
  */
 
-const AUTHORIZE_URL = "https://threads.net/oauth/authorize";
+// Meta's current authorization reference uses threads.com; threads.net still
+// resolves but is no longer the documented host.
+const AUTHORIZE_URL = "https://threads.com/oauth/authorize";
 const GRAPH_URL = "https://graph.threads.net";
 const API_VERSION = "v1.0";
 
-/** Publishing needs exactly these; anything wider has to be reviewed by Meta. */
+/**
+ * Publishing needs exactly these; anything wider has to be reviewed by Meta.
+ * `threads_basic` alone is enough for the token exchange, so a connect can
+ * succeed before publishing is approved — the permission error below says which
+ * one Meta refused.
+ */
 export const THREADS_SCOPES = ["threads_basic", "threads_content_publish"] as const;
 
 /** Cookie that carries the signed OAuth state from /connect to /callback. */

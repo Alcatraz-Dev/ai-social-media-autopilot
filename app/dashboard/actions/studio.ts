@@ -11,7 +11,13 @@ import { isAiConfigured } from "@/lib/env";
 import { loadBrand, resolveModel } from "@/lib/ai";
 import { generateAdConcepts, planVideoEdit, type AdConcept, type EditPlan } from "@/lib/studio/ai";
 import { buildAdDocument } from "@/lib/studio/compose";
-import { studioDocumentSchema, type StudioDocument } from "@/lib/studio/types";
+import {
+  imageDocumentSchema,
+  newId,
+  studioDocumentSchema,
+  type StudioDocument,
+} from "@/lib/studio/types";
+import { reviewToken } from "@/lib/review-links";
 
 const createSchema = z.object({
   kind: z.enum(["image", "video"]),
@@ -44,6 +50,93 @@ export async function createStudioProject(input: unknown): Promise<StudioActionR
   revalidatePath("/dashboard/video-studio");
   revalidatePath("/dashboard/post-studio");
   return { ok: true, id: row.id };
+}
+
+const carouselSetSchema = z.object({
+  name: z.string().trim().max(120).default("Carousel"),
+  slides: z
+    .array(
+      z.object({
+        label: z.string().max(40).default(""),
+        document: imageDocumentSchema,
+      }),
+    )
+    .min(2)
+    .max(12),
+});
+
+export type CarouselSetResult =
+  | { ok: true; ids: string[]; setId: string }
+  | { ok: false; error: string };
+
+/**
+ * A carousel set is five ordinary projects that know about each other. They are
+ * created in one action so the ids exists in a single round trip, then each
+ * document is stamped with the set membership: index, total and sibling ids.
+ */
+export async function createCarouselSet(input: unknown): Promise<CarouselSetResult> {
+  const parsed = carouselSetSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "That set could not be created." };
+  const { user, workspace } = await requireWorkspace();
+
+  const setId = newId("set");
+  const ids: string[] = [];
+  for (const [index, slide] of parsed.data.slides.entries()) {
+    const [row] = await db
+      .insert(studioProjects)
+      .values({
+        workspaceId: workspace.id,
+        authorId: user.id,
+        kind: "image",
+        name: `${parsed.data.name} · ${slide.label || `Slide ${index + 1}`}`.slice(0, 120),
+        source: "template",
+        document: slide.document,
+      })
+      .returning({ id: studioProjects.id });
+    ids.push(row.id);
+  }
+
+  await Promise.all(
+    ids.map((id, index) =>
+      db
+        .update(studioProjects)
+        .set({
+          document: {
+            ...parsed.data.slides[index].document,
+            set: {
+              id: setId,
+              index,
+              total: ids.length,
+              ids,
+              label: parsed.data.slides[index].label,
+            },
+          },
+        })
+        .where(and(eq(studioProjects.id, id), eq(studioProjects.workspaceId, workspace.id))),
+    ),
+  );
+
+  revalidatePath("/dashboard/post-studio");
+  return { ok: true, ids, setId };
+}
+
+/** Signed, expiring, read-only link to a project and its set. */
+export async function createReviewLink(
+  projectId: string,
+): Promise<{ ok: true; path: string } | { ok: false; error: string }> {
+  const { workspace } = await requireWorkspace();
+  const [project] = await db
+    .select({ id: studioProjects.id })
+    .from(studioProjects)
+    .where(and(eq(studioProjects.id, projectId), eq(studioProjects.workspaceId, workspace.id)))
+    .limit(1);
+  if (!project) return { ok: false, error: "That project no longer exists." };
+
+  const token = reviewToken(projectId);
+  if (!token) {
+    return { ok: false, error: "Set INTERNAL_JOB_SECRET to create review links." };
+  }
+  return { ok: true, path: `/review/${projectId}?t=${encodeURIComponent(token)}` };
 }
 
 export async function saveStudioProject(
