@@ -51,16 +51,21 @@ export async function savePost(input: unknown): Promise<SavePostResult> {
   const data = parsed.data;
   const warnings: string[] = [];
 
-  const connections = await db
-    .select()
-    .from(socialConnections)
-    .where(
-      and(
-        eq(socialConnections.workspaceId, workspace.id),
-        inArray(socialConnections.id, data.connectionIds),
-        notInArray(socialConnections.status, ["disconnected"]),
-      ),
-    );
+  // A draft can be saved before any channel is chosen (or connected at all), so
+  // the lookup is skipped rather than asking SQL for an empty IN list.
+  const connections =
+    data.connectionIds.length > 0
+      ? await db
+          .select()
+          .from(socialConnections)
+          .where(
+            and(
+              eq(socialConnections.workspaceId, workspace.id),
+              inArray(socialConnections.id, data.connectionIds),
+              notInArray(socialConnections.status, ["disconnected"]),
+            ),
+          )
+      : [];
 
   if (data.connectionIds.length > 0 && connections.length === 0) {
     return { ok: false, error: "Those accounts are not connected to this workspace." };
@@ -187,15 +192,18 @@ export async function savePost(input: unknown): Promise<SavePostResult> {
     postId = created.id;
   }
 
-  await db.insert(postPlatforms).values(
-    connections.map((connection) => ({
-      postId: postId!,
-      connectionId: connection.id,
-      platform: connection.platform,
-      caption: captionsByPlatform.get(connection.platform as Platform) ?? data.content,
-      status: targetStatus,
-    })),
-  );
+  // Drizzle rejects an empty insert, and a channel-less draft is legitimate.
+  if (connections.length > 0) {
+    await db.insert(postPlatforms).values(
+      connections.map((connection) => ({
+        postId: postId!,
+        connectionId: connection.id,
+        platform: connection.platform,
+        caption: captionsByPlatform.get(connection.platform as Platform) ?? data.content,
+        status: targetStatus,
+      })),
+    );
+  }
 
   if (media.length > 0) {
     await db.insert(postMedia).values(
